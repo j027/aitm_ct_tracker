@@ -82,6 +82,30 @@ If you prefer to run certstream-server-go as a standalone binary instead of Dock
 
 The `CERTSTREAM_WS_URL` is the same either way: `ws://127.0.0.1:8080/`
 
+## Config and Data Locations
+
+By default, config files and runtime data are read from and written to the
+current working directory. To keep them elsewhere, set:
+
+| Variable | Default | Controls |
+|----------|---------|----------|
+| `CT_CONFIG_DIR` | `.` | Read-only inputs: `targets.json`, `email_template.txt`, `known_ips.txt`, `watched_org_ids.txt`, `known_domains.txt`, `expired_domains.txt` |
+| `CT_DATA_DIR` | `.` | Runtime output: `alerts.csv`, `attacker_ips.json`, `cdn_ranges_cache.json` |
+
+For example:
+
+```bash
+CT_CONFIG_DIR=/etc/certsnipe CT_DATA_DIR=/var/lib/certsnipe python watcher.py
+```
+
+`expiry_checker.py` honors the same variables, so it updates the domain lists in
+`CT_CONFIG_DIR`.
+
+`noise_words.txt` and `config.yaml` are part of the repository and stay with the
+code. `.env` stays in the working directory by default. If `CT_CONFIG_DIR` is set
+in the process environment, `$CT_CONFIG_DIR/.env` is also loaded for values not
+already set; working-directory values take precedence.
+
 ## Email Template
 
 The email template controls the body of both automated SMTP emails and the

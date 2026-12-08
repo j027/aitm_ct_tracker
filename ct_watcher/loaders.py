@@ -14,6 +14,7 @@ from .config import (
     KNOWN_IPS_FILE,
     WATCHED_ORG_IDS_FILE,
     NOISE_WORDS_FILE,
+    PathInput,
 )
 from .console import log
 from .models import NoiseDictionary
@@ -36,7 +37,7 @@ _EXACT_NOISE_WORD_RE = re.compile(r"^[0-9a-z]{5,8}$")
 _NOISE_PATTERN_RE = re.compile(r"^[a-z]{1,7}#$")
 
 
-def load_noise_words(filepath: str = NOISE_WORDS_FILE) -> NoiseDictionary:
+def load_noise_words(filepath: PathInput = NOISE_WORDS_FILE) -> NoiseDictionary:
     """Load the api-<id> false-positive dictionary.
 
     Expected format: one exact word (5-8 characters) per line, or ``word#``
@@ -83,7 +84,7 @@ def load_noise_words(filepath: str = NOISE_WORDS_FILE) -> NoiseDictionary:
     return NoiseDictionary(frozenset(words), tuple(patterns))
 
 
-def load_known_attacker_domains(filepath: str = KNOWN_DOMAINS_FILE) -> Set[str]:
+def load_known_attacker_domains(filepath: PathInput = KNOWN_DOMAINS_FILE) -> Set[str]:
     """Load known attacker domains from file and un-defang them.
 
     Expected format: one domain per line, defanged like littlenuggetsco[.]com
@@ -151,7 +152,7 @@ def _validate_keywords(target_key: str, value: Dict[str, Any]) -> Optional[List[
 
 
 def load_target_mapping(
-    filepath: str = TARGETS_FILE,
+    filepath: PathInput = TARGETS_FILE,
 ) -> tuple[Dict[str, Dict[str, str]], Dict[str, Dict[str, Any]]]:
     """Load target organization mapping from JSON file.
 
@@ -229,7 +230,7 @@ def load_target_mapping(
     return duo_targets, keyword_targets
 
 
-def load_email_template(filepath: str = EMAIL_TEMPLATE_FILE) -> str:
+def load_email_template(filepath: PathInput = EMAIL_TEMPLATE_FILE) -> str:
     """Load email body template from file. Returns default template if file not found."""
     if not os.path.exists(filepath):
         log(f"[*] No email template found at {filepath}, using default")
@@ -243,7 +244,7 @@ def load_email_template(filepath: str = EMAIL_TEMPLATE_FILE) -> str:
         return DEFAULT_EMAIL_TEMPLATE
 
 
-def load_attacker_ips(filepath: str = ATTACKER_IPS_FILE) -> Dict[str, Any]:
+def load_attacker_ips(filepath: PathInput = ATTACKER_IPS_FILE) -> Dict[str, Any]:
     """Load attacker IPs from JSON file."""
     default_structure = {"ips": {}, "last_updated": None}
 
@@ -265,7 +266,7 @@ def load_attacker_ips(filepath: str = ATTACKER_IPS_FILE) -> Dict[str, Any]:
         return default_structure
 
 
-def load_known_attacker_ips(filepath: str = KNOWN_IPS_FILE) -> Set[str]:
+def load_known_attacker_ips(filepath: PathInput = KNOWN_IPS_FILE) -> Set[str]:
     """Load manually curated confirmed attacker IPs from file.
 
     Expected format: one IP per line, comments allowed with '#'.
@@ -298,7 +299,7 @@ def load_known_attacker_ips(filepath: str = KNOWN_IPS_FILE) -> Set[str]:
     return known_ips
 
 
-def load_watched_org_ids(filepath: str = WATCHED_ORG_IDS_FILE) -> Set[str]:
+def load_watched_org_ids(filepath: PathInput = WATCHED_ORG_IDS_FILE) -> Set[str]:
     """Load watched organization IDs from file.
 
     Expected format: one target ID per line (same keys as targets.json).

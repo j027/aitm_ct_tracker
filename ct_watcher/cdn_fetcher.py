@@ -10,9 +10,9 @@ from typing import Dict, List, Tuple
 
 import requests
 
+from .config import CDN_CACHE_FILE, PathInput
 from .console import log
 
-CACHE_FILE = "cdn_ranges_cache.json"
 CACHE_TTL_SECONDS = 86400  # 24 hours
 
 CLOUDFLARE_IPV4_URL = "https://www.cloudflare.com/ips-v4"
@@ -67,7 +67,7 @@ def fetch_all() -> Dict[str, List[str]]:
     return results
 
 
-def save_cache(provider_ranges: Dict[str, List[str]], filepath: str = CACHE_FILE) -> None:
+def save_cache(provider_ranges: Dict[str, List[str]], filepath: PathInput = CDN_CACHE_FILE) -> None:
     """Save fetched CDN ranges to cache file."""
     cache = {
         "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -77,7 +77,7 @@ def save_cache(provider_ranges: Dict[str, List[str]], filepath: str = CACHE_FILE
         json.dump(cache, f, indent=2)
 
 
-def load_cache(filepath: str = CACHE_FILE) -> Dict[str, List[str]] | None:
+def load_cache(filepath: PathInput = CDN_CACHE_FILE) -> Dict[str, List[str]] | None:
     """Load CDN ranges from cache if it exists and is not expired."""
     if not os.path.exists(filepath):
         return None
@@ -101,7 +101,7 @@ def load_cache(filepath: str = CACHE_FILE) -> Dict[str, List[str]] | None:
         return None
 
 
-def refresh_cdn_cache(filepath: str = CACHE_FILE) -> Dict[str, List[str]]:
+def refresh_cdn_cache(filepath: PathInput = CDN_CACHE_FILE) -> Dict[str, List[str]]:
     """Try to fetch fresh CDN ranges, falling back to cache on failure.
 
     Returns {provider: [cidrs]} dict.
@@ -121,7 +121,7 @@ def refresh_cdn_cache(filepath: str = CACHE_FILE) -> Dict[str, List[str]]:
 
 
 def load_cdn_networks(
-    filepath: str = CACHE_FILE,
+    filepath: PathInput = CDN_CACHE_FILE,
 ) -> Tuple[Dict[str, List[str]], List[ipaddress.IPv4Network | ipaddress.IPv6Network]]:
     """Load CDN ranges into ipaddress network objects for fast lookup.
 

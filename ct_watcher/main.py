@@ -1,7 +1,14 @@
 """Main entry point for CT Watcher."""
 
 import asyncio
-from .config import DISCORD_WEBHOOK, APPRISE_URLS, EMAIL_ENABLED, SMTP_ENABLED, CDN_NETWORKS
+from .config import (
+    DISCORD_WEBHOOK,
+    APPRISE_URLS,
+    EMAIL_ENABLED,
+    SMTP_ENABLED,
+    CDN_NETWORKS,
+    ensure_dirs,
+)
 from .state import state
 from .loaders import (
     load_known_attacker_domains,
@@ -19,6 +26,8 @@ from .console import log
 
 def main() -> None:
     """Main entry point."""
+    ensure_dirs()
+
     if not (DISCORD_WEBHOOK or APPRISE_URLS or (EMAIL_ENABLED and SMTP_ENABLED)):
         log("[*] No notification channels configured — alerts will be logged only")
 

@@ -5,7 +5,7 @@ import time
 import ipaddress
 from typing import List, Tuple
 
-from .config import CDN_NETWORKS, ATTACKER_IPS_FILE
+from .config import CDN_NETWORKS, ATTACKER_IPS_FILE, PathInput
 from .state import state
 from .dns_resolver import resolve_a
 from .console import log
@@ -28,7 +28,7 @@ def resolve_domain_ip(domain: str) -> List[str]:
     return resolve_a(domain)
 
 
-def save_attacker_ips(filepath: str = ATTACKER_IPS_FILE) -> None:
+def save_attacker_ips(filepath: PathInput = ATTACKER_IPS_FILE) -> None:
     """Save attacker IPs to JSON file."""
     try:
         with state.ip_save_lock:

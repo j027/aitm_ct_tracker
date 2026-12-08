@@ -17,7 +17,12 @@ from typing import List, Tuple
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ct_watcher.rdap import get_domain_status
-from ct_watcher.config import KNOWN_DOMAINS_FILE, EXPIRED_DOMAINS_FILE
+from ct_watcher.config import (
+    EXPIRED_DOMAINS_FILE,
+    KNOWN_DOMAINS_FILE,
+    PathInput,
+    ensure_dirs,
+)
 
 
 def _parse_date(raw: str | None) -> datetime | None:
@@ -34,7 +39,7 @@ def _parse_date(raw: str | None) -> datetime | None:
     return None
 
 
-def _read_domains(filepath: str) -> list[Tuple[str, str]]:
+def _read_domains(filepath: PathInput) -> list[Tuple[str, str]]:
     """Read a defanged domain file, return [(un_defanged, defanged)].
 
     Skips comments (``#``) and blank lines.
@@ -53,7 +58,7 @@ def _read_domains(filepath: str) -> list[Tuple[str, str]]:
     return entries
 
 
-def _write_domains(filepath: str, domains: List[str]) -> None:
+def _write_domains(filepath: PathInput, domains: List[str]) -> None:
     """Write a list of defanged domains to a file."""
     with open(filepath, "w") as f:
         if domains:
@@ -74,6 +79,8 @@ def main() -> None:
         help="Preview results without modifying files",
     )
     args = parser.parse_args()
+
+    ensure_dirs()
 
     entries = _read_domains(KNOWN_DOMAINS_FILE)
     if not entries:

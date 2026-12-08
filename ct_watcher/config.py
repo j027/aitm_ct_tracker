@@ -5,8 +5,11 @@ from __future__ import annotations
 import os
 import re
 import ipaddress
-from typing import List
+from pathlib import Path
+from typing import List, Union
 from dotenv import load_dotenv
+
+PathInput = Union[str, os.PathLike[str]]
 
 
 def _parse_bool_env(name: str, default: bool = False) -> bool:
@@ -29,7 +32,15 @@ def _parse_int_env(name: str, default: int) -> int:
 
 
 # Load environment variables
+# The working-directory .env is the normal source. If CT_CONFIG_DIR was set
+# in the process environment, also load $CT_CONFIG_DIR/.env for values that
+# are not already set.
+_PROCESS_CONFIG_DIR = os.environ.get("CT_CONFIG_DIR")
 load_dotenv()
+CONFIG_DIR = Path(os.environ.get("CT_CONFIG_DIR", ".")).expanduser()
+if _PROCESS_CONFIG_DIR:
+    load_dotenv(CONFIG_DIR / ".env", override=False)
+DATA_DIR = Path(os.environ.get("CT_DATA_DIR", ".")).expanduser()
 
 # Discord webhook URL (optional)
 DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK")
@@ -101,14 +112,31 @@ ALERTED_CERTIFICATES_LIMIT = 10000
 MAX_CERT_AGE_SECONDS = 7200
 
 # File paths
-ATTACKER_IPS_FILE = "attacker_ips.json"
-KNOWN_IPS_FILE = "known_ips.txt"
-KNOWN_DOMAINS_FILE = "known_domains.txt"
-EXPIRED_DOMAINS_FILE = "expired_domains.txt"
-TARGETS_FILE = "targets.json"
-EMAIL_TEMPLATE_FILE = "email_template.txt"
-WATCHED_ORG_IDS_FILE = "watched_org_ids.txt"
-NOISE_WORDS_FILE = "noise_words.txt"
+# Config inputs are read from CONFIG_DIR; runtime output goes to DATA_DIR.
+# Both default to the working directory.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+TARGETS_FILE = CONFIG_DIR / "targets.json"
+EMAIL_TEMPLATE_FILE = CONFIG_DIR / "email_template.txt"
+KNOWN_IPS_FILE = CONFIG_DIR / "known_ips.txt"
+WATCHED_ORG_IDS_FILE = CONFIG_DIR / "watched_org_ids.txt"
+KNOWN_DOMAINS_FILE = CONFIG_DIR / "known_domains.txt"
+EXPIRED_DOMAINS_FILE = CONFIG_DIR / "expired_domains.txt"
+
+# The noise dictionary is part of the source tree, not deployment config.
+NOISE_WORDS_FILE = PROJECT_ROOT / "noise_words.txt"
+
+ATTACKER_IPS_FILE = DATA_DIR / "attacker_ips.json"
+ALERTS_CSV_FILE = DATA_DIR / "alerts.csv"
+CDN_CACHE_FILE = DATA_DIR / "cdn_ranges_cache.json"
+
+
+def ensure_dirs() -> None:
+    """Validate the config directory and create the data directory."""
+    if not CONFIG_DIR.is_dir():
+        raise RuntimeError(f"CT_CONFIG_DIR is not a directory: {CONFIG_DIR}")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
 
 # Reconnection settings
 INITIAL_RECONNECT_DELAY = 1

@@ -8,9 +8,9 @@ import threading
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+from .config import ALERTS_CSV_FILE, PathInput
 from .models import AlertInfo
 
-_CSV_PATH = "alerts.csv"
 _csv_lock = threading.Lock()
 
 _COLUMNS = [
@@ -54,7 +54,7 @@ _LIST_FIELDS = {
 }
 
 
-def _ensure_csv_header(path: str) -> None:
+def _ensure_csv_header(path: PathInput) -> None:
     """Update a stale CSV header while preserving existing rows.
 
     Columns are only ever appended to the right, so an older header must be a
@@ -83,9 +83,9 @@ def _ensure_csv_header(path: str) -> None:
     os.replace(tmp_path, path)
 
 
-def log_alert_to_csv(alert: AlertInfo, log_path: str | None = None) -> None:
+def log_alert_to_csv(alert: AlertInfo, log_path: PathInput | None = None) -> None:
     """Append one alert row to the CSV log. Thread-safe."""
-    path = log_path or _CSV_PATH
+    path = log_path or ALERTS_CSV_FILE
     row = asdict(alert)
     row["alert_timestamp"] = datetime.now(timezone.utc).isoformat()
     row["domain_count"] = len(alert.all_domains)

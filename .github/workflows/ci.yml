@@ -7,39 +7,40 @@ on:
 
 jobs:
   install:
-    name: Install dependencies (${{ matrix.python-version }})
+    name: Install dependencies (3.12)
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
       - run: pip install -r requirements.txt
 
   lint:
-    name: Lint (ruff ${{ matrix.python-version }})
+    name: Lint (ruff 3.12)
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
       - run: pip install ruff
       - run: ruff check ct_watcher/ tests/
       - run: ruff format --check ct_watcher/ tests/
 
   test:
     name: Test (pytest ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        python-version: ["3.9", "3.12"]
+        include:
+          # Python 3.9 is EOL and actions/python-versions has no Ubuntu 26.04
+          # build for it. ubuntu-latest is currently 26.04, so pin 3.9 to the
+          # newest runner image that still has a 3.9 build.
+          - python-version: "3.9.25"
+            os: ubuntu-24.04
+          - python-version: "3.12"
+            os: ubuntu-latest
     env:
       DISCORD_WEBHOOK: http://localhost
       CERTSTREAM_WS_URL: ws://localhost

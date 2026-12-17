@@ -4,6 +4,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Dict, Set, Any, Tuple
 
+from .attribution import AttributionIndex
 from .models import NoiseDictionary
 
 
@@ -19,6 +20,7 @@ class WatcherState:
     known_attacker_ips: Set[str] = field(default_factory=set)
     target_mapping: Dict[str, Dict[str, str]] = field(default_factory=dict)
     keyword_targets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    attribution_index: AttributionIndex = field(default_factory=AttributionIndex)
     email_template: str = ""
     attacker_ips_data: Dict[str, Any] = field(
         default_factory=lambda: {"ips": {}, "last_updated": None}

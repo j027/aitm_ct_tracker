@@ -1,6 +1,7 @@
 """Main entry point for CT Watcher."""
 
 import asyncio
+from .attribution import build_attribution_index
 from .config import (
     DISCORD_WEBHOOK,
     APPRISE_URLS,
@@ -39,6 +40,11 @@ def main() -> None:
     state.attacker_ips_data = load_attacker_ips()
     state.watched_org_ids = load_watched_org_ids()
     state.noise_dictionary = load_noise_words()
+    state.attribution_index = build_attribution_index(
+        state.target_mapping,
+        state.keyword_targets,
+        state.noise_dictionary,
+    )
 
     # Load dynamic CDN ranges
     provider_ranges, networks = load_cdn_networks()

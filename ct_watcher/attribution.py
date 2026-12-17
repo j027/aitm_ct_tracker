@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import csv
+import os
+import threading
+from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import DefaultDict, Dict, FrozenSet, List, Set, Tuple
 
+from .config import ALERTS_CSV_FILE, PathInput
 from .models import FuzzyAttribution, NoiseDictionary
 from .utils import is_common_word_id
 
@@ -173,3 +178,184 @@ def resolve_canonical_duo_id(
         watch_key=primary.canonical_id,
         observed_id=primary.observed_id,
     )
+
+
+MIN_LABEL_LENGTH = 5
+MIN_LABEL_ALERT_SUPPORT = 2
+
+
+def _first_label(domain: str) -> str | None:
+    normalized = domain.strip().lower().rstrip(".")
+    if normalized.startswith("*."):
+        normalized = normalized[2:]
+    parts = normalized.split(".")
+    if len(parts) < 3:
+        return None
+    label = parts[0]
+    if not label or label == "www" or label.startswith("api-"):
+        return None
+    return label
+
+
+def _csv_values(value: str | None) -> List[str]:
+    if not value:
+        return []
+    return [item.strip() for item in value.split("|") if item.strip()]
+
+
+def _normalize_target_info(target_info: Dict[str, str]) -> Dict[str, str]:
+    name = target_info.get("name", "").strip()
+    email = target_info.get("email", "").strip()
+    if not name or not email:
+        raise ValueError("Attribution history requires both target name and email")
+    return {"name": name, "email": email}
+
+
+class AttributionIndex:
+    """Historical target aliases and label evidence from attributed alerts."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._targets: Dict[str, Dict[str, str]] = {}
+        self._alias_targets: DefaultDict[str, Set[str]] = defaultdict(set)
+        self._label_support: DefaultDict[str, DefaultDict[str, Set[str]]] = defaultdict(
+            lambda: defaultdict(set)
+        )
+        self._curated_label_targets: DefaultDict[str, Set[str]] = defaultdict(set)
+
+    def add_curated_label(self, label: str, target_info: Dict[str, str]) -> None:
+        """Register a target-specific label explicitly curated in targets.json."""
+        normalized_label = label.strip().lower()
+        if not normalized_label:
+            raise ValueError("Curated attribution labels must not be empty")
+        info = _normalize_target_info(target_info)
+        identity = _target_identity(info)
+        with self._lock:
+            self._targets[identity] = info
+            self._curated_label_targets[normalized_label].add(identity)
+
+    def record_attributed_alert(
+        self,
+        api_ids: List[str],
+        all_domains: List[str],
+        target_info: Dict[str, str],
+        alert_key: str,
+        noise_dictionary: NoiseDictionary,
+    ) -> None:
+        """Record aliases and labels from one direct/high-confidence attribution."""
+        if not alert_key.strip():
+            raise ValueError("alert_key is required for distinct-alert label support")
+        info = _normalize_target_info(target_info)
+        identity = _target_identity(info)
+
+        aliases = set()
+        for raw_id in api_ids:
+            alias = raw_id.strip().lower()
+            if len(alias) < MIN_OBSERVED_ID_LENGTH:
+                continue
+            if is_common_word_id(alias, noise_dictionary):
+                continue
+            aliases.add(alias)
+
+        labels = {label for domain in all_domains if (label := _first_label(domain))}
+        with self._lock:
+            self._targets[identity] = info
+            for alias in aliases:
+                self._alias_targets[alias].add(identity)
+            for label in labels:
+                self._label_support[label][identity].add(alert_key)
+
+    def alias_items(self) -> List[Tuple[str, FrozenSet[str]]]:
+        """Return a stable snapshot of observed aliases and their target identities."""
+        with self._lock:
+            return sorted(
+                (alias, frozenset(targets)) for alias, targets in self._alias_targets.items()
+            )
+
+    def alias_identities(self, alias: str) -> FrozenSet[str]:
+        with self._lock:
+            return frozenset(self._alias_targets.get(alias.strip().lower(), set()))
+
+    def label_identities(self, label: str) -> FrozenSet[str]:
+        """Return all targets associated with a label, curated or historical."""
+        normalized = label.strip().lower()
+        with self._lock:
+            identities = set(self._curated_label_targets.get(normalized, set()))
+            identities.update(self._label_support.get(normalized, {}))
+            return frozenset(identities)
+
+    def eligible_label_identities(self, label: str) -> FrozenSet[str]:
+        """Return targets for which a label is unique and sufficiently supported."""
+        normalized = label.strip().lower()
+        if len(normalized) < MIN_LABEL_LENGTH:
+            return frozenset()
+
+        with self._lock:
+            curated = set(self._curated_label_targets.get(normalized, set()))
+            history = self._label_support.get(normalized, {})
+            identities = curated | set(history)
+            if len(identities) != 1:
+                return frozenset()
+
+            identity = next(iter(identities))
+            if identity in curated:
+                return frozenset({identity})
+            if len(history[identity]) >= MIN_LABEL_ALERT_SUPPORT:
+                return frozenset({identity})
+            return frozenset()
+
+    def target_info_for(self, identity: str) -> Dict[str, str]:
+        with self._lock:
+            return dict(self._targets[identity])
+
+
+def build_attribution_index(
+    target_mapping: Dict[str, Dict[str, str]],
+    keyword_targets: Dict[str, Dict],
+    noise_dictionary: NoiseDictionary,
+    csv_path: PathInput = ALERTS_CSV_FILE,
+) -> AttributionIndex:
+    """Build an attribution index from curated targets and historical alerts."""
+    index = AttributionIndex()
+
+    for target_info in target_mapping.values():
+        for keyword in target_info.get("keywords", []):
+            index.add_curated_label(keyword, target_info)
+    for keyword_id, target_info in keyword_targets.items():
+        for keyword in target_info.get("keywords", [keyword_id]):
+            index.add_curated_label(keyword, target_info)
+
+    if not os.path.exists(csv_path):
+        return index
+
+    with open(csv_path, "r", newline="") as f:
+        reader = csv.DictReader(f, restval="")
+        for row in reader:
+            target_name = (row.get("target_name") or "").strip()
+            target_email = (row.get("target_email") or "").strip()
+            if not target_name or not target_email:
+                continue
+
+            target_info = {"name": target_name, "email": target_email}
+            api_ids = _csv_values(row.get("api_ids"))
+            if not api_ids:
+                api_ids = _csv_values(row.get("api_id"))
+
+            all_domains = _csv_values(row.get("all_domains"))
+            if not all_domains and row.get("domain"):
+                all_domains = [row["domain"]]
+
+            alert_key = (
+                (row.get("serial_number") or "").strip()
+                or (row.get("sha256") or "").strip()
+                or f"{row.get('alert_timestamp', '')}:{row.get('domain', '')}"
+            )
+            index.record_attributed_alert(
+                api_ids=api_ids,
+                all_domains=all_domains,
+                target_info=target_info,
+                alert_key=alert_key,
+                noise_dictionary=noise_dictionary,
+            )
+
+    return index

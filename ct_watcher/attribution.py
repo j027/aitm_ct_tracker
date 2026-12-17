@@ -548,11 +548,13 @@ def resolve_fuzzy_attribution(
     noise_dictionary: NoiseDictionary,
     attribution_index: AttributionIndex,
 ) -> FuzzyAttribution | None:
-    """Resolve one target from canonical IDs, learned aliases, and labels.
+    """Resolve one target from canonical IDs and learned IDs using label checks.
 
-    Canonical ID matches are high confidence. Alias-only and label-only matches
-    are medium confidence. Only strong label conflicts can veto an ID match;
-    weak conflicting labels are ignored. Shared labels are excluded by the index.
+    Canonical ID matches are high confidence. Alias-only matches are medium
+    confidence. Labels only corroborate or veto ID-based matches; label-only
+    similarities never attribute a target. Only strong label conflicts can veto
+    an ID match; weak conflicting labels are ignored. Shared labels are excluded
+    by the index.
     """
     canonical_winners, canonical_ambiguous = _select_unambiguous_winners(
         _canonical_candidates(api_ids, target_mapping, noise_dictionary)
@@ -602,24 +604,6 @@ def resolve_fuzzy_attribution(
             evidence=evidence,
             watch_key=_watch_key_for_identity(identity, target_mapping),
             observed_id=primary.observed_id,
-        )
-
-    if label_ambiguous:
-        return None
-
-    if label_winners:
-        primary = min(label_winners, key=lambda candidate: candidate.rank)
-        identity = primary.identity
-        evidence = [
-            _label_evidence(winner) for winner in sorted(label_winners, key=lambda c: c.observed_id)
-        ]
-        return FuzzyAttribution(
-            target_info=primary.target_info,
-            confidence="medium",
-            method="fuzzy_label",
-            evidence=evidence,
-            watch_key=_watch_key_for_identity(identity, target_mapping),
-            observed_id=None,
         )
 
     return None

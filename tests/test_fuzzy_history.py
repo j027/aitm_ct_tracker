@@ -77,7 +77,7 @@ def test_alias_only_match_is_medium_confidence():
     assert "previously observed alias `abpqrs`" in result.evidence[0]
 
 
-def test_label_only_match_is_medium_confidence():
+def test_label_only_match_returns_no_attribution():
     mapping = {"aa11bb22": COASTAL}
     index = AttributionIndex()
     _seed_labels(index, ["coastalshake"], COASTAL)
@@ -90,12 +90,7 @@ def test_label_only_match_is_medium_confidence():
         index,
     )
 
-    assert result is not None
-    assert result.confidence == "medium"
-    assert result.method == "fuzzy_label"
-    assert result.target_info == COASTAL
-    assert result.watch_key == "aa11bb22"
-    assert result.observed_id is None
+    assert result is None
 
 
 def test_shared_label_is_neutral_for_canonical_match():

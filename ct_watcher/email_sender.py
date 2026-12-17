@@ -23,6 +23,7 @@ from .config import (
     SMTP_TIMEOUT_SECONDS,
     AUTOMATED_EMAIL_DISCLAIMER,
 )
+from .models import FuzzyAttribution
 from .state import state
 from .utils import defang_domain, build_identifier_text
 from .console import log
@@ -57,6 +58,7 @@ def _build_email_body(
     api_ids: List[str],
     keyword: Optional[str] = None,
     matched_keywords: Optional[List[str]] = None,
+    fuzzy_attribution: Optional[FuzzyAttribution] = None,
 ) -> str:
     """Render email template and append automation disclaimer."""
     iocs_list = _build_iocs_list(all_domains, non_cdn_ips)
@@ -65,6 +67,7 @@ def _build_email_body(
         api_ids=api_ids if api_ids else None,
         keyword=keyword,
         matched_keywords=matched_keywords,
+        fuzzy_attribution=fuzzy_attribution,
     )
     body = body.replace("{IDENTIFIER}", identifier).rstrip()
     return f"{body}\n\n{AUTOMATED_EMAIL_DISCLAIMER}\n"
@@ -83,6 +86,7 @@ def send_automated_target_email(
     target_api_ids: List[str] | None = None,
     keyword: Optional[str] = None,
     matched_keywords: Optional[List[str]] = None,
+    fuzzy_attribution: Optional[FuzzyAttribution] = None,
 ) -> EmailSendStatus:
     """Send automated SMTP email when policy requirements are met.
 
@@ -94,6 +98,7 @@ def send_automated_target_email(
         target_api_ids: Duo IDs belonging to this target (empty list = no identifiers).
         keyword: Keyword for keyword-based targets (None = Duo target).
         matched_keywords: Configured keywords that matched the certificate domains.
+        fuzzy_attribution: Fuzzy match evidence and canonical watched-org key.
     """
     if target_api_ids is None:
         target_api_ids = []
@@ -115,9 +120,10 @@ def send_automated_target_email(
     if not target_email:
         return EmailSendStatus("skipped", "Skipped: target email missing")
 
-    if SMTP_ONLY_WATCHED and not any(
-        aid in state.watched_org_ids for aid in (target_api_ids or [keyword or ""])
-    ):
+    watch_ids = target_api_ids or [keyword or ""]
+    if fuzzy_attribution and fuzzy_attribution.watch_key:
+        watch_ids = [fuzzy_attribution.watch_key]
+    if SMTP_ONLY_WATCHED and not any(aid in state.watched_org_ids for aid in watch_ids):
         return EmailSendStatus("skipped", "Skipped: only emailing watched orgs")
 
     subject = EMAIL_SUBJECT.replace("{TARGET_NAME}", target_name)
@@ -127,6 +133,7 @@ def send_automated_target_email(
         target_api_ids,
         keyword=keyword,
         matched_keywords=matched_keywords,
+        fuzzy_attribution=fuzzy_attribution,
     )
 
     message = EmailMessage()

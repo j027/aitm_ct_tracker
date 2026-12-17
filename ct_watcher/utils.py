@@ -9,7 +9,7 @@ from typing import Dict, List
 from publicsuffixlist import PublicSuffixList
 
 from .config import DOMAIN_REGEX
-from .models import DuoCheckResult, NoiseDictionary
+from .models import DuoCheckResult, FuzzyAttribution, NoiseDictionary
 
 
 def defang_domain(domain: str) -> str:
@@ -161,10 +161,26 @@ _KEYWORD_ATTRIBUTION_NOTE = (
 )
 
 
+def _build_fuzzy_attribution_note(fuzzy_attribution: FuzzyAttribution) -> str:
+    if not fuzzy_attribution.evidence:
+        raise ValueError("fuzzy_attribution.evidence is required for fuzzy emails")
+    lines = [
+        "Note: Fuzzy attribution — no exact target identifier matched.",
+        "I associated this alert with your organization based on the following evidence:",
+    ]
+    lines.extend(f"- {entry}" for entry in fuzzy_attribution.evidence)
+    lines.append(
+        "Please verify this attribution. If you believe it reached the wrong"
+        " organization, please let me know."
+    )
+    return "\n".join(lines)
+
+
 def build_identifier_text(
     api_ids: List[str] | None = None,
     keyword: str | None = None,
     matched_keywords: List[str] | None = None,
+    fuzzy_attribution: FuzzyAttribution | None = None,
 ) -> str:
     """Build the identifier block for email templates.
 
@@ -179,7 +195,12 @@ def build_identifier_text(
     if api_ids:
         duo_urls = [f"https://api-{aid}.duosecurity.com" for aid in api_ids]
         duo_str = "\n".join(duo_urls)
+        if fuzzy_attribution:
+            note = _build_fuzzy_attribution_note(fuzzy_attribution)
+            return f"Duo API hostname:\n{duo_str}\n\n{note}"
         return f"Duo API hostname:\n{duo_str}\n\n{_DUO_ATTRIBUTION_NOTE}"
+    if fuzzy_attribution:
+        return _build_fuzzy_attribution_note(fuzzy_attribution)
     return ""
 
 

@@ -2,10 +2,31 @@ import os
 import sys
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from ct_watcher.email_sender import _build_email_body
+from ct_watcher.email_sender import _build_email_body, send_automated_target_email
+from ct_watcher.models import FuzzyAttribution
 from ct_watcher.state import state
+
+COASTAL = {
+    "name": "Example Coastal University",
+    "email": "security@coastal.example.test",
+}
+
+
+def _fuzzy_attribution():
+    return FuzzyAttribution(
+        target_info=COASTAL,
+        confidence="high",
+        method="fuzzy_duo_id",
+        evidence=[
+            "Observed Duo ID `aabb22` closely matches known Duo ID `aa11bb22` (edit distance 2)."
+        ],
+        watch_key="aa11bb22",
+        observed_id="aabb22",
+    )
 
 
 class TestBuildEmailBody:
@@ -37,3 +58,70 @@ class TestBuildEmailBody:
 
         assert "Duo API hostname:" in body
         assert "https://api-deadbeef.duosecurity.com" in body
+
+
+class TestFuzzyEmail:
+    def test_fuzzy_email_includes_observed_id_evidence_and_warning(self):
+        with patch.object(state, "email_template", "{IDENTIFIER}\n\nIOCs:\n{IOCS_LIST}"):
+            body = _build_email_body(
+                all_domains=["api-aabb22.phish.example.test"],
+                non_cdn_ips=None,
+                api_ids=["aabb22"],
+                fuzzy_attribution=_fuzzy_attribution(),
+            )
+
+        assert "https://api-aabb22.duosecurity.com" in body
+        assert "Fuzzy attribution" in body
+        assert "no exact target identifier matched" in body
+        assert "`aabb22`" in body
+        assert "`aa11bb22`" in body
+        assert "edit distance 2" in body
+
+    def test_fuzzy_email_requires_evidence(self):
+        fuzzy = FuzzyAttribution(
+            target_info=COASTAL,
+            confidence="high",
+            method="fuzzy_duo_id",
+        )
+        with pytest.raises(ValueError, match="evidence is required"):
+            _build_email_body(
+                all_domains=["api-aabb22.phish.example.test"],
+                non_cdn_ips=None,
+                api_ids=["aabb22"],
+                fuzzy_attribution=fuzzy,
+            )
+
+    def _send_with_watched_ids(self, watched_ids):
+        with (
+            patch.object(state, "email_template", "{IDENTIFIER}"),
+            patch.object(state, "watched_org_ids", watched_ids),
+            patch("ct_watcher.email_sender.EMAIL_ENABLED", True),
+            patch("ct_watcher.email_sender.SMTP_ENABLED", True),
+            patch("ct_watcher.email_sender.SMTP_ONLY_WATCHED", True),
+            patch("ct_watcher.email_sender.SMTP_USE_STARTTLS", False),
+            patch("ct_watcher.email_sender.SMTP_USE_SSL", False),
+            patch("ct_watcher.email_sender._smtp_ready", return_value=True),
+            patch("ct_watcher.email_sender.smtplib.SMTP") as smtp_class,
+        ):
+            status = send_automated_target_email(
+                target_info=COASTAL,
+                domain="api-aabb22.phish.example.test",
+                all_domains=["api-aabb22.phish.example.test"],
+                non_cdn_ips=[],
+                target_api_ids=["aabb22"],
+                fuzzy_attribution=_fuzzy_attribution(),
+            )
+        return status, smtp_class
+
+    def test_smtp_only_watched_accepts_canonical_fuzzy_key(self):
+        status, smtp_class = self._send_with_watched_ids({"aa11bb22"})
+
+        assert status.state == "sent"
+        smtp_class.assert_called_once()
+
+    def test_smtp_only_watched_rejects_unwatched_fuzzy_key(self):
+        status, smtp_class = self._send_with_watched_ids(set())
+
+        assert status.state == "skipped"
+        assert "only emailing watched orgs" in status.details
+        smtp_class.assert_not_called()

@@ -8,6 +8,7 @@ import time
 import traceback
 from typing import Dict, List
 
+from .attribution import resolve_canonical_duo_id
 from .config import (
     DOMAIN_REGEX,
     ALERTED_CERTIFICATES_LIMIT,
@@ -114,8 +115,13 @@ def _dispatch_alert(alert: AlertInfo) -> None:
     """Send alert to all configured notification channels (Discord and/or Apprise)."""
     log_alert_to_csv(alert)
 
-    # Determine watched org channels
-    primary_id = alert.api_ids[0] if alert.api_ids else None
+    # Determine watched org channels. Fuzzy matches use the canonical target
+    # key rather than the mangled observed ID.
+    primary_id = None
+    if alert.fuzzy_attribution and alert.fuzzy_attribution.watch_key:
+        primary_id = alert.fuzzy_attribution.watch_key
+    elif alert.api_ids:
+        primary_id = alert.api_ids[0]
     if primary_id is None and alert.keyword:
         primary_id = alert.keyword
     is_watched = primary_id is not None and primary_id in state.watched_org_ids
@@ -192,7 +198,17 @@ def _finalize_alert(
         if target_email:
             seen_duo_emails.add(target_email)
 
+    fuzzy_attribution = None
+    if not duo_targets and not keyword_target:
+        fuzzy_attribution = resolve_canonical_duo_id(
+            api_ids,
+            state.target_mapping,
+            state.noise_dictionary,
+        )
+
     target_info = duo_targets[0][1] if duo_targets else keyword_target
+    if target_info is None and fuzzy_attribution is not None:
+        target_info = fuzzy_attribution.target_info
 
     # Send emails — one per distinct target email. Duo targets are sent first;
     # the keyword target is an additional recipient only if its email differs.
@@ -232,15 +248,26 @@ def _finalize_alert(
                 sent_emails.add(target_email)
 
     if not duo_targets and not keyword_target:
-        ti_ids = ids_for_target(api_ids, None, state.target_mapping)
-        status = send_automated_target_email(
-            target_info=None,
-            domain=domain,
-            all_domains=all_domains,
-            non_cdn_ips=non_cdn_ips,
-            target_api_ids=ti_ids,
-        )
-        email_results.append(("unknown", status))
+        if fuzzy_attribution is not None:
+            status = send_automated_target_email(
+                target_info=target_info,
+                domain=domain,
+                all_domains=all_domains,
+                non_cdn_ips=non_cdn_ips,
+                target_api_ids=api_ids,
+                fuzzy_attribution=fuzzy_attribution,
+            )
+            email_results.append((target_info["name"], status))
+        else:
+            ti_ids = ids_for_target(api_ids, None, state.target_mapping)
+            status = send_automated_target_email(
+                target_info=None,
+                domain=domain,
+                all_domains=all_domains,
+                non_cdn_ips=non_cdn_ips,
+                target_api_ids=ti_ids,
+            )
+            email_results.append(("unknown", status))
 
     # Build combined email status
     lines = []
@@ -295,6 +322,7 @@ def _finalize_alert(
         keyword_match_domains=keyword_match_domains if keyword else None,
         matched_keywords=matched_keywords if keyword else None,
         duo_checks=duo_checks,
+        fuzzy_attribution=fuzzy_attribution,
     )
     _dispatch_alert(alert)
     state.increment_alerts_count()

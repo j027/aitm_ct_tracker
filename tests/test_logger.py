@@ -6,7 +6,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from ct_watcher.logger import _COLUMNS, log_alert_to_csv
-from ct_watcher.models import AlertInfo, DuoCheckResult
+from ct_watcher.models import AlertInfo, DuoCheckResult, FuzzyAttribution
 
 
 def _make_alert(**overrides):
@@ -213,5 +213,27 @@ class TestCsvLogging:
                 reader = csv.DictReader(f)
                 row = next(reader)
             assert row["api_id"] == ""
+        finally:
+            os.unlink(tmp)
+
+    def test_fuzzy_object_does_not_change_existing_columns(self):
+        fuzzy = FuzzyAttribution(
+            target_info={"name": "Example University", "email": "security@example.test"},
+            confidence="high",
+            method="fuzzy_duo_id",
+            evidence=["Observed `aabb22` closely matches `aa11bb22`."],
+            watch_key="aa11bb22",
+            observed_id="aabb22",
+        )
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".csv") as f:
+            tmp = f.name
+        try:
+            log_alert_to_csv(_make_alert(fuzzy_attribution=fuzzy), log_path=tmp)
+
+            with open(tmp, newline="") as f:
+                reader = csv.DictReader(f)
+                row = next(reader)
+                assert reader.fieldnames == _COLUMNS
+            assert row["target_name"] == "Test University"
         finally:
             os.unlink(tmp)

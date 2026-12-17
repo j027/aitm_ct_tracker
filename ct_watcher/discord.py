@@ -15,7 +15,9 @@ from .utils import (
     calculate_freshness,
     format_duo_check_lines,
     format_duo_ids,
+    format_fuzzy_attribution,
     ids_for_target,
+    possible_target_label,
 )
 from .console import log
 
@@ -343,6 +345,27 @@ def build_embed(
             },
         )
         embed["color"] = 0xFF0000
+
+    if alert.fuzzy_attribution:
+        fuzzy = alert.fuzzy_attribution
+        evidence_text = format_fuzzy_attribution(fuzzy)
+        if fuzzy.confidence == "medium":
+            field_name = possible_target_label()
+            target = fuzzy.target_info
+            field_value = f"**{target['name']}**\nContact: {target['email']}\n{evidence_text}"
+            insert_at = 1
+        else:
+            field_name = "🔎 Fuzzy Attribution"
+            field_value = evidence_text
+            insert_at = 2 if target_info else 1
+        embed["fields"].insert(
+            insert_at,
+            {
+                "name": field_name,
+                "value": _cap_text(field_value, DISCORD_MAX_FIELD_VALUE),
+                "inline": False,
+            },
+        )
 
     if alert.keyword:
         if alert.matched_keywords:

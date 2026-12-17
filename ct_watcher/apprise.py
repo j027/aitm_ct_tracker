@@ -12,6 +12,8 @@ from .utils import (
     calculate_freshness,
     format_duo_check_lines,
     format_duo_ids,
+    format_fuzzy_attribution,
+    possible_target_label,
 )
 from .console import log
 
@@ -37,6 +39,15 @@ def build_apprise_alert(alert: AlertInfo) -> str:
     lines.append(f"**Matched Domain:** `{defang_domain(alert.domain)}`")
     if target_info:
         lines.append(f"**Target Organization:** {target_info['name']} ({target_info['email']})")
+
+    if alert.fuzzy_attribution:
+        fuzzy = alert.fuzzy_attribution
+        if fuzzy.confidence == "medium":
+            target = fuzzy.target_info
+            lines.append(f"**{possible_target_label()}:** {target['name']} ({target['email']})")
+        else:
+            lines.append("**Fuzzy Attribution:**")
+        lines.append(format_fuzzy_attribution(fuzzy))
 
     if alert.keyword:
         if alert.matched_keywords:

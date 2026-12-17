@@ -8,7 +8,7 @@ import time
 import traceback
 from typing import Dict, List
 
-from .attribution import resolve_canonical_duo_id
+from .attribution import resolve_fuzzy_attribution
 from .config import (
     DOMAIN_REGEX,
     ALERTED_CERTIFICATES_LIMIT,
@@ -200,14 +200,20 @@ def _finalize_alert(
 
     fuzzy_attribution = None
     if not duo_targets and not keyword_target:
-        fuzzy_attribution = resolve_canonical_duo_id(
+        fuzzy_attribution = resolve_fuzzy_attribution(
             api_ids,
+            all_domains,
             state.target_mapping,
             state.noise_dictionary,
+            state.attribution_index,
         )
 
     target_info = duo_targets[0][1] if duo_targets else keyword_target
-    if target_info is None and fuzzy_attribution is not None:
+    if (
+        target_info is None
+        and fuzzy_attribution is not None
+        and fuzzy_attribution.confidence == "high"
+    ):
         target_info = fuzzy_attribution.target_info
 
     # Send emails — one per distinct target email. Duo targets are sent first;
@@ -248,7 +254,7 @@ def _finalize_alert(
                 sent_emails.add(target_email)
 
     if not duo_targets and not keyword_target:
-        if fuzzy_attribution is not None:
+        if fuzzy_attribution is not None and fuzzy_attribution.confidence == "high":
             status = send_automated_target_email(
                 target_info=target_info,
                 domain=domain,
@@ -324,6 +330,33 @@ def _finalize_alert(
         duo_checks=duo_checks,
         fuzzy_attribution=fuzzy_attribution,
     )
+
+    resolved_targets = []
+    for _, ti in duo_targets:
+        target_email = (ti.get("email") or "").strip()
+        resolved_ids = ids_for_target(api_ids, target_email, state.target_mapping)
+        resolved_targets.append((ti, resolved_ids))
+    if keyword_target:
+        resolved_emails = {(ti.get("email") or "").strip().lower() for ti, _ in resolved_targets}
+        keyword_email = (keyword_target.get("email") or "").strip().lower()
+        if keyword_email not in resolved_emails:
+            resolved_targets.append((keyword_target, []))
+    if fuzzy_attribution is not None and fuzzy_attribution.confidence == "high":
+        resolved_targets = [(fuzzy_attribution.target_info, api_ids)]
+
+    if resolved_targets:
+        alert_key = (
+            (serial_number or "").strip() or (sha256 or "").strip() or f"{domain}:{not_before}"
+        )
+        for resolved_target, resolved_ids in resolved_targets:
+            state.attribution_index.record_attributed_alert(
+                api_ids=resolved_ids,
+                all_domains=all_domains,
+                target_info=resolved_target,
+                alert_key=alert_key,
+                noise_dictionary=state.noise_dictionary,
+            )
+
     _dispatch_alert(alert)
     state.increment_alerts_count()
 

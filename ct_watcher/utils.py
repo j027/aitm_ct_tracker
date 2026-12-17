@@ -8,7 +8,14 @@ from typing import Dict, List
 
 from publicsuffixlist import PublicSuffixList
 
-from .config import DOMAIN_REGEX
+from .config import (
+    DOMAIN_REGEX,
+    EMAIL_ENABLED,
+    SMTP_ENABLED,
+    SMTP_FROM_EMAIL,
+    SMTP_HOST,
+    SMTP_PORT,
+)
 from .models import DuoCheckResult, FuzzyAttribution, NoiseDictionary
 
 
@@ -202,6 +209,25 @@ def build_identifier_text(
     if fuzzy_attribution:
         return _build_fuzzy_attribution_note(fuzzy_attribution)
     return ""
+
+
+def automated_email_configured() -> bool:
+    """Return whether automated SMTP email is enabled and usable."""
+    return bool(EMAIL_ENABLED and SMTP_ENABLED and SMTP_HOST and SMTP_PORT and SMTP_FROM_EMAIL)
+
+
+def possible_target_label() -> str:
+    """Return the possible-target label appropriate for email configuration."""
+    if automated_email_configured():
+        return "Possible Target (unconfirmed — no email sent)"
+    return "Possible Target (unconfirmed)"
+
+
+def format_fuzzy_attribution(fuzzy_attribution: FuzzyAttribution) -> str:
+    """Format fuzzy confidence, method, and evidence for notification channels."""
+    lines = [f"{fuzzy_attribution.confidence.capitalize()} confidence — {fuzzy_attribution.method}"]
+    lines.extend(f"- {entry}" for entry in fuzzy_attribution.evidence)
+    return "\n".join(lines)
 
 
 _DUO_STATUS_LABELS = {

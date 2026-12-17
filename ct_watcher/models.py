@@ -23,6 +23,18 @@ class DuoCheckResult:
     a_records: List[str]
 
 
+@dataclass(frozen=True)
+class FuzzyAttribution:
+    """A proposed target attribution derived from fuzzy matching evidence."""
+
+    target_info: Dict[str, str]
+    confidence: str
+    method: str
+    evidence: List[str] = field(default_factory=list)
+    watch_key: str | None = None
+    observed_id: str | None = None
+
+
 @dataclass
 class AlertInfo:
     """All data gathered for a single alert, passed to notification channels."""

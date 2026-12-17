@@ -121,6 +121,11 @@ class TestCsvLogging:
             assert rows[0]["api_ids"] == "oldapi"
             assert rows[0]["duo_status"] == ""
             assert rows[0]["duo_a_records"] == ""
+            assert rows[0]["fuzzy_confidence"] == ""
+            assert rows[0]["fuzzy_method"] == ""
+            assert rows[0]["fuzzy_target_name"] == ""
+            assert rows[0]["fuzzy_target_email"] == ""
+            assert rows[0]["fuzzy_evidence"] == ""
             assert rows[1]["duo_status"] == "abcde:invalid"
             assert rows[1]["duo_a_records"] == "abcde:54.241.191.167"
         finally:
@@ -216,12 +221,15 @@ class TestCsvLogging:
         finally:
             os.unlink(tmp)
 
-    def test_fuzzy_object_does_not_change_existing_columns(self):
+    def test_fuzzy_attribution_columns_are_serialized(self):
         fuzzy = FuzzyAttribution(
             target_info={"name": "Example University", "email": "security@example.test"},
             confidence="high",
             method="fuzzy_duo_id",
-            evidence=["Observed `aabb22` closely matches `aa11bb22`."],
+            evidence=[
+                "Observed `aabb22` closely matches `aa11bb22`.",
+                "Label `coastalauth` supports the same target.",
+            ],
             watch_key="aa11bb22",
             observed_id="aabb22",
         )
@@ -234,6 +242,29 @@ class TestCsvLogging:
                 reader = csv.DictReader(f)
                 row = next(reader)
                 assert reader.fieldnames == _COLUMNS
-            assert row["target_name"] == "Test University"
+            assert row["fuzzy_confidence"] == "high"
+            assert row["fuzzy_method"] == "fuzzy_duo_id"
+            assert row["fuzzy_target_name"] == "Example University"
+            assert row["fuzzy_target_email"] == "security@example.test"
+            assert row["fuzzy_evidence"] == (
+                "Observed `aabb22` closely matches `aa11bb22`.|"
+                "Label `coastalauth` supports the same target."
+            )
+        finally:
+            os.unlink(tmp)
+
+    def test_fuzzy_columns_are_blank_without_a_match(self):
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".csv") as f:
+            tmp = f.name
+        try:
+            log_alert_to_csv(_make_alert(), log_path=tmp)
+
+            with open(tmp, newline="") as f:
+                row = next(csv.DictReader(f))
+            assert row["fuzzy_confidence"] == ""
+            assert row["fuzzy_method"] == ""
+            assert row["fuzzy_target_name"] == ""
+            assert row["fuzzy_target_email"] == ""
+            assert row["fuzzy_evidence"] == ""
         finally:
             os.unlink(tmp)

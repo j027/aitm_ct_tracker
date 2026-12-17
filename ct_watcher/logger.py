@@ -40,6 +40,11 @@ _COLUMNS = [
     "matched_keywords",
     "duo_status",
     "duo_a_records",
+    "fuzzy_confidence",
+    "fuzzy_method",
+    "fuzzy_target_name",
+    "fuzzy_target_email",
+    "fuzzy_evidence",
 ]
 
 _LIST_FIELDS = {
@@ -108,10 +113,24 @@ def log_alert_to_csv(alert: AlertInfo, log_path: PathInput | None = None) -> Non
         row["target_email"] = ""
     if row.get("keyword") is None:
         row["keyword"] = ""
+    fuzzy_attribution = row.pop("fuzzy_attribution")
+    if fuzzy_attribution:
+        fuzzy_target = fuzzy_attribution["target_info"]
+        row["fuzzy_confidence"] = fuzzy_attribution["confidence"]
+        row["fuzzy_method"] = fuzzy_attribution["method"]
+        row["fuzzy_target_name"] = fuzzy_target.get("name", "")
+        row["fuzzy_target_email"] = fuzzy_target.get("email", "")
+        row["fuzzy_evidence"] = "|".join(fuzzy_attribution["evidence"])
+    else:
+        row["fuzzy_confidence"] = ""
+        row["fuzzy_method"] = ""
+        row["fuzzy_target_name"] = ""
+        row["fuzzy_target_email"] = ""
+        row["fuzzy_evidence"] = ""
+
     del row["target_info"]
     del row["not_before"]
     del row["duo_checks"]
-    del row["fuzzy_attribution"]
 
     with _csv_lock:
         write_header = not os.path.isfile(path) or os.path.getsize(path) == 0

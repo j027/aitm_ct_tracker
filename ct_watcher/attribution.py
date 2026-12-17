@@ -517,6 +517,30 @@ def _watch_key_for_identity(
     return None
 
 
+VETO_MAX_LABEL_DISTANCE = 1
+VETO_MIN_LABEL_LCS_RATIO = 0.85
+
+
+def _is_strong_label_candidate(candidate: _Candidate) -> bool:
+    """Return whether a label match is strong enough to veto an ID match."""
+    return (
+        candidate.distance <= VETO_MAX_LABEL_DISTANCE
+        or candidate.similarity >= VETO_MIN_LABEL_LCS_RATIO
+    )
+
+
+def _has_strong_label_conflict(
+    candidates_by_observed: Dict[str, List[_Candidate]],
+    identity: str,
+) -> bool:
+    """Return whether a strong label match points to a different target."""
+    return any(
+        _is_strong_label_candidate(candidate) and candidate.identity != identity
+        for candidates in candidates_by_observed.values()
+        for candidate in candidates
+    )
+
+
 def resolve_fuzzy_attribution(
     api_ids: List[str],
     all_domains: List[str],
@@ -527,8 +551,8 @@ def resolve_fuzzy_attribution(
     """Resolve one target from canonical IDs, learned aliases, and labels.
 
     Canonical ID matches are high confidence. Alias-only and label-only matches
-    are medium confidence. Any ambiguous or conflicting target evidence returns
-    None; shared labels are already excluded by the attribution index.
+    are medium confidence. Only strong label conflicts can veto an ID match;
+    weak conflicting labels are ignored. Shared labels are excluded by the index.
     """
     canonical_winners, canonical_ambiguous = _select_unambiguous_winners(
         _canonical_candidates(api_ids, target_mapping, noise_dictionary)
@@ -536,23 +560,23 @@ def resolve_fuzzy_attribution(
     if canonical_ambiguous:
         return None
 
-    label_winners, label_ambiguous = _select_unambiguous_winners(
-        _label_candidates(all_domains, attribution_index)
-    )
-    if label_ambiguous:
-        return None
+    label_candidates = _label_candidates(all_domains, attribution_index)
+    label_winners, label_ambiguous = _select_unambiguous_winners(label_candidates)
 
     if canonical_winners:
         identity = canonical_winners[0].identity
-        if label_winners and label_winners[0].identity != identity:
+        if _has_strong_label_conflict(label_candidates, identity):
             return None
         primary = min(canonical_winners, key=lambda candidate: candidate.rank)
+        supporting_evidence = []
+        if not label_ambiguous:
+            supporting_evidence = _label_evidence_for(label_winners, identity)
         return _attribution_from_winners(
             canonical_winners,
             confidence="high",
             method="fuzzy_duo_id",
             watch_key=primary.canonical_id,
-            supporting_evidence=_label_evidence_for(label_winners, identity),
+            supporting_evidence=supporting_evidence,
         )
 
     alias_winners, alias_ambiguous = _select_unambiguous_winners(
@@ -561,17 +585,16 @@ def resolve_fuzzy_attribution(
     if alias_ambiguous:
         return None
 
-    identities = {winner.identity for winner in alias_winners + label_winners}
-    if len(identities) > 1:
-        return None
-
     if alias_winners:
         primary = min(alias_winners, key=lambda candidate: candidate.rank)
         identity = primary.identity
+        if _has_strong_label_conflict(label_candidates, identity):
+            return None
         evidence = [
             _alias_evidence(winner) for winner in sorted(alias_winners, key=lambda c: c.observed_id)
         ]
-        evidence.extend(_label_evidence_for(label_winners, identity))
+        if not label_ambiguous:
+            evidence.extend(_label_evidence_for(label_winners, identity))
         return FuzzyAttribution(
             target_info=primary.target_info,
             confidence="medium",
@@ -580,6 +603,9 @@ def resolve_fuzzy_attribution(
             watch_key=_watch_key_for_identity(identity, target_mapping),
             observed_id=primary.observed_id,
         )
+
+    if label_ambiguous:
+        return None
 
     if label_winners:
         primary = min(label_winners, key=lambda candidate: candidate.rank)

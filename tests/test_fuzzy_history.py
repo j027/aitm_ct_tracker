@@ -136,6 +136,63 @@ def test_conflicting_unique_label_rejects_canonical_match():
     assert result is None
 
 
+def test_weak_label_conflict_does_not_veto_canonical_match():
+    mapping = {"aa11bb22": COASTAL, "cc33dd44": PLAINS}
+    index = AttributionIndex()
+    _seed_labels(index, ["sdmdsm"], PLAINS)
+
+    result = resolve_fuzzy_attribution(
+        ["aabb22"],
+        ["api-aabb22.phish.example.test", "sdsdm.phish.example.test"],
+        mapping,
+        EMPTY_NOISE,
+        index,
+    )
+
+    assert result is not None
+    assert result.confidence == "high"
+    assert result.target_info == COASTAL
+    assert len(result.evidence) == 1
+
+
+def test_weak_label_conflict_does_not_veto_alias_match():
+    mapping = {"abxypqrs": COASTAL, "cc33dd44": PLAINS}
+    index = AttributionIndex()
+    index.record_attributed_alert(["abpqrs"], [], COASTAL, "seed-1", EMPTY_NOISE)
+    _seed_labels(index, ["sdmdsm"], PLAINS)
+
+    result = resolve_fuzzy_attribution(
+        ["abpmzrs"],
+        ["api-abpmzrs.phish.example.test", "sdsdm.phish.example.test"],
+        mapping,
+        EMPTY_NOISE,
+        index,
+    )
+
+    assert result is not None
+    assert result.confidence == "medium"
+    assert result.method == "fuzzy_alias"
+    assert result.target_info == COASTAL
+    assert len(result.evidence) == 1
+
+
+def test_strong_label_conflict_still_vetoes_alias_match():
+    mapping = {"abxypqrs": COASTAL, "cc33dd44": PLAINS}
+    index = AttributionIndex()
+    index.record_attributed_alert(["abpqrs"], [], COASTAL, "seed-1", EMPTY_NOISE)
+    _seed_labels(index, ["sdmdsm"], PLAINS)
+
+    result = resolve_fuzzy_attribution(
+        ["abpmzrs"],
+        ["api-abpmzrs.phish.example.test", "sdmdsm.phish.example.test"],
+        mapping,
+        EMPTY_NOISE,
+        index,
+    )
+
+    assert result is None
+
+
 def test_alias_match_can_include_same_target_label_evidence():
     mapping = {"abxypqrs": COASTAL, "ee55ff66": NORTHERN}
     index = AttributionIndex()

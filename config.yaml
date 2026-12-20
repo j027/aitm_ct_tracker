@@ -56,4 +56,4 @@ general:
     enabled: false
     # Path to the file where indices are stored. Be aware that a temp file in the same path with the same name and ".tmp" as suffix will be created.
     # If there are no write permissions to the path, the server will not be able to store the indices.
-    ct_index_file: "./ct_index.json"
+    ct_index_file: "/app/config/ct_index.json"

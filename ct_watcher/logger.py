@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from .config import ALERTS_CSV_FILE, PathInput
 from .models import AlertInfo
+from .utils import duo_similarweb_url
 
 _csv_lock = threading.Lock()
 
@@ -45,6 +46,7 @@ _COLUMNS = [
     "fuzzy_target_name",
     "fuzzy_target_email",
     "fuzzy_evidence",
+    "duo_similarweb_urls",
 ]
 
 _LIST_FIELDS = {
@@ -99,6 +101,7 @@ def log_alert_to_csv(alert: AlertInfo, log_path: PathInput | None = None) -> Non
     row["duo_a_records"] = "|".join(
         f"{aid}:{'+'.join(check.a_records)}" for aid, check in alert.duo_checks.items()
     )
+    row["duo_similarweb_urls"] = "|".join(duo_similarweb_url(aid) for aid in alert.unknown_duo_ids)
     for key in _LIST_FIELDS:
         val = row.get(key)
         if val:
@@ -131,6 +134,7 @@ def log_alert_to_csv(alert: AlertInfo, log_path: PathInput | None = None) -> Non
     del row["target_info"]
     del row["not_before"]
     del row["duo_checks"]
+    del row["unknown_duo_ids"]
 
     with _csv_lock:
         write_header = not os.path.isfile(path) or os.path.getsize(path) == 0

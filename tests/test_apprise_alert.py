@@ -187,6 +187,74 @@ class TestAppriseDuoCheck:
         assert "api-abcde.duosecurity.com" in result
         assert "❌ invalid Duo" in result
 
+    def test_valid_unknown_duo_shows_similarweb_lookup(self):
+        result = build_apprise_alert(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde"],
+                unknown_duo_ids=["abcde"],
+                duo_checks={"abcde": DuoCheckResult("valid", ["3.145.240.61"])},
+            )
+        )
+
+        assert "**Similarweb Lookup (valid Duo, unknown target):**" in result
+        assert "`api-abcde.duosecurity.com`" in result
+        assert "https://www.similarweb.com/website/api-abcde.duosecurity.com/#traffic" in result
+
+    def test_valid_known_target_has_no_similarweb_lookup(self):
+        result = build_apprise_alert(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde"],
+                target_info={"name": "Example University", "email": "security@example.edu"},
+                duo_checks={"abcde": DuoCheckResult("valid", ["3.145.240.61"])},
+            )
+        )
+
+        assert "Similarweb Lookup" not in result
+
+    def test_non_valid_unknown_duo_has_no_similarweb_lookup(self):
+        invalid_result = build_apprise_alert(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde"],
+                unknown_duo_ids=["abcde"],
+                duo_checks={"abcde": DuoCheckResult("invalid", ["54.241.191.167"])},
+            )
+        )
+        unknown_result = build_apprise_alert(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde"],
+                unknown_duo_ids=["abcde"],
+                duo_checks={"abcde": DuoCheckResult("unknown", [])},
+            )
+        )
+
+        assert "Similarweb Lookup" not in invalid_result
+        assert "Similarweb Lookup" not in unknown_result
+
+    def test_mixed_duo_ids_show_similarweb_only_for_valid_unknown(self):
+        result = build_apprise_alert(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde", "fghij"],
+                unknown_duo_ids=["abcde", "fghij"],
+                duo_checks={
+                    "abcde": DuoCheckResult("valid", ["3.145.240.61"]),
+                    "fghij": DuoCheckResult("invalid", ["54.241.191.167"]),
+                },
+            )
+        )
+
+        assert "https://www.similarweb.com/website/api-abcde.duosecurity.com/#traffic" in result
+        assert "https://www.similarweb.com/website/api-fghij.duosecurity.com/#traffic" not in result
+
     def test_keyword_and_valid_duo_render_together(self):
         result = build_apprise_alert(
             _make_alert(

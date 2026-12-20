@@ -38,6 +38,7 @@ from .logger import log_alert_to_csv
 from .console import log
 from .models import AlertInfo
 from .utils import (
+    duo_similarweb_url,
     extract_target_id,
     find_matching_keywords,
     is_base_domain_only_cert,
@@ -296,6 +297,7 @@ def _finalize_alert(
         email_status_state = "skipped"
 
     duo_checks = check_duo_hostnames(api_ids)
+    unknown_duo_ids = [aid for aid in api_ids if aid not in state.target_mapping]
     for aid, check in duo_checks.items():
         if check.status == "invalid":
             log(
@@ -304,6 +306,11 @@ def _finalize_alert(
             )
         elif check.status == "unknown":
             log(f"    -> Duo ID {aid}: Duo hostname check UNKNOWN (DNS lookup failed)")
+        elif check.status == "valid" and aid in unknown_duo_ids:
+            log(
+                f"    -> Duo ID {aid}: VALID Duo hostname (unknown target)"
+                f" — {duo_similarweb_url(aid)}"
+            )
 
     alert = AlertInfo(
         domain=domain,
@@ -329,6 +336,7 @@ def _finalize_alert(
         matched_keywords=matched_keywords if keyword else None,
         duo_checks=duo_checks,
         fuzzy_attribution=fuzzy_attribution,
+        unknown_duo_ids=unknown_duo_ids,
     )
 
     resolved_targets = []

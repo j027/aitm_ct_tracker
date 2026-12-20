@@ -84,6 +84,32 @@ class TestCsvLogging:
                 row = next(reader)
             assert row["duo_status"] == "abcde:invalid|fghij:valid"
             assert row["duo_a_records"] == "abcde:1.2.3.4|fghij:5.6.7.8+9.10.11.12"
+            assert row["duo_similarweb_urls"] == ""
+        finally:
+            os.unlink(tmp)
+
+    def test_unknown_duo_similarweb_urls_include_all_check_states(self):
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".csv") as f:
+            tmp = f.name
+        try:
+            alert = _make_alert(
+                api_ids=["abcde", "FGHIJ", "klmno"],
+                unknown_duo_ids=["abcde", "FGHIJ", "klmno"],
+                duo_checks={
+                    "abcde": DuoCheckResult("invalid", ["1.2.3.4"]),
+                    "FGHIJ": DuoCheckResult("valid", ["5.6.7.8"]),
+                    "klmno": DuoCheckResult("unknown", []),
+                },
+            )
+            log_alert_to_csv(alert, log_path=tmp)
+
+            with open(tmp) as f:
+                row = next(csv.DictReader(f))
+            assert row["duo_similarweb_urls"] == (
+                "https://www.similarweb.com/website/api-abcde.duosecurity.com/#traffic|"
+                "https://www.similarweb.com/website/api-fghij.duosecurity.com/#traffic|"
+                "https://www.similarweb.com/website/api-klmno.duosecurity.com/#traffic"
+            )
         finally:
             os.unlink(tmp)
 
@@ -121,6 +147,7 @@ class TestCsvLogging:
             assert rows[0]["api_ids"] == "oldapi"
             assert rows[0]["duo_status"] == ""
             assert rows[0]["duo_a_records"] == ""
+            assert rows[0]["duo_similarweb_urls"] == ""
             assert rows[0]["fuzzy_confidence"] == ""
             assert rows[0]["fuzzy_method"] == ""
             assert rows[0]["fuzzy_target_name"] == ""

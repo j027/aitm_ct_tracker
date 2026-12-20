@@ -334,6 +334,52 @@ class TestFinalizeAlertDuoCheck:
         assert alert.duo_checks["abcde"].status == "invalid"
         assert alert.duo_checks["abcde"].a_records == ["54.241.191.167"]
 
+    def test_unknown_duo_ids_include_only_ids_not_in_target_mapping(self):
+        original_mapping = state.state.target_mapping
+        state.state.target_mapping = {
+            "known1": {"name": "Known University", "email": "security@known.edu"},
+        }
+        try:
+            with (
+                patch(
+                    "ct_watcher.processor.send_automated_target_email",
+                    return_value=EmailSendStatus("skipped", "test"),
+                ),
+                patch("ct_watcher.processor._dispatch_alert") as dispatch_alert,
+                patch(
+                    "ct_watcher.processor.check_duo_hostnames",
+                    return_value={
+                        "known1": DuoCheckResult("valid", ["1.2.3.4"]),
+                        "newid1": DuoCheckResult("valid", ["5.6.7.8"]),
+                        "newid2": DuoCheckResult("invalid", ["54.241.191.167"]),
+                    },
+                ),
+            ):
+                _finalize_alert(
+                    domain="api-known1.evil.example.com",
+                    all_domains=["api-known1.evil.example.com"],
+                    not_before=None,
+                    is_known_attacker=False,
+                    registrar=None,
+                    is_cloudflare=False,
+                    nameservers_list=None,
+                    all_ips=[],
+                    non_cdn_ips=[],
+                    confirmed_attacker_ip_matches=[],
+                    reg_date=None,
+                    api_ids=["known1", "newid1", "newid2"],
+                    api_id="known1",
+                    certkit_url=None,
+                    sha256=None,
+                    serial_number=None,
+                    matched_keywords=None,
+                )
+
+            alert = dispatch_alert.call_args.args[0]
+            assert alert.unknown_duo_ids == ["newid1", "newid2"]
+        finally:
+            state.state.target_mapping = original_mapping
+
 
 class TestCertificateId:
     def test_normalizes_serial_and_includes_issuer(self):

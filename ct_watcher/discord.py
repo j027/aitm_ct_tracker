@@ -15,6 +15,7 @@ from .utils import (
     calculate_freshness,
     format_duo_check_lines,
     format_duo_ids,
+    format_duo_lookup_lines,
     format_fuzzy_attribution,
     ids_for_target,
     possible_target_label,
@@ -416,6 +417,16 @@ def build_embed(
                 {
                     "name": "🔎 Duo Hostname Check",
                     "value": duo_check_lines,
+                    "inline": False,
+                }
+            )
+
+        duo_lookup_lines = format_duo_lookup_lines(alert.unknown_duo_ids, alert.duo_checks)
+        if duo_lookup_lines:
+            embed["fields"].append(
+                {
+                    "name": "🔎 Similarweb — Unknown Valid Duo",
+                    "value": duo_lookup_lines,
                     "inline": False,
                 }
             )

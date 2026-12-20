@@ -272,6 +272,82 @@ class TestDiscordDuoCheck:
         assert "api-abcde.duosecurity.com" in check_field["value"]
 
     @patch("ct_watcher.discord.EMAIL_ENABLED", False)
+    def test_valid_unknown_duo_shows_similarweb_lookup(self):
+        embed = build_embed(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde"],
+                unknown_duo_ids=["abcde"],
+                duo_checks={"abcde": DuoCheckResult("valid", ["3.145.240.61"])},
+            )
+        )
+
+        lookup_field = [
+            f for f in embed["fields"] if f["name"] == "🔎 Similarweb — Unknown Valid Duo"
+        ][0]
+        assert "`api-abcde.duosecurity.com`" in lookup_field["value"]
+        assert (
+            "https://www.similarweb.com/website/api-abcde.duosecurity.com/#traffic"
+            in lookup_field["value"]
+        )
+
+    @patch("ct_watcher.discord.EMAIL_ENABLED", False)
+    def test_valid_known_target_has_no_similarweb_lookup(self):
+        embed = build_embed(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde"],
+                target_info={"name": "Example University", "email": "security@example.edu"},
+                duo_checks={"abcde": DuoCheckResult("valid", ["3.145.240.61"])},
+            )
+        )
+
+        assert not [f for f in embed["fields"] if f["name"] == "🔎 Similarweb — Unknown Valid Duo"]
+
+    @patch("ct_watcher.discord.EMAIL_ENABLED", False)
+    def test_non_valid_unknown_duo_has_no_similarweb_lookup(self):
+        for check in (
+            DuoCheckResult("invalid", ["54.241.191.167"]),
+            DuoCheckResult("unknown", []),
+        ):
+            embed = build_embed(
+                _make_alert(
+                    domain="api-abcde.evil.com",
+                    all_domains=["api-abcde.evil.com"],
+                    api_ids=["abcde"],
+                    unknown_duo_ids=["abcde"],
+                    duo_checks={"abcde": check},
+                )
+            )
+
+            assert not [
+                f for f in embed["fields"] if f["name"] == "🔎 Similarweb — Unknown Valid Duo"
+            ]
+
+    @patch("ct_watcher.discord.EMAIL_ENABLED", False)
+    def test_mixed_duo_ids_show_similarweb_only_for_valid_unknown(self):
+        embed = build_embed(
+            _make_alert(
+                domain="api-abcde.evil.com",
+                all_domains=["api-abcde.evil.com"],
+                api_ids=["abcde", "fghij"],
+                unknown_duo_ids=["abcde", "fghij"],
+                duo_checks={
+                    "abcde": DuoCheckResult("valid", ["3.145.240.61"]),
+                    "fghij": DuoCheckResult("invalid", ["54.241.191.167"]),
+                },
+            )
+        )
+
+        lookup_field = [
+            f for f in embed["fields"] if f["name"] == "🔎 Similarweb — Unknown Valid Duo"
+        ][0]
+        assert "api-abcde.duosecurity.com" in lookup_field["value"]
+        assert "api-fghij.duosecurity.com" not in lookup_field["value"]
+
+    @patch("ct_watcher.discord.EMAIL_ENABLED", False)
     def test_keyword_and_valid_duo_render_together(self):
         embed = build_embed(
             _make_alert(

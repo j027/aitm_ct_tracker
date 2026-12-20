@@ -62,3 +62,4 @@ class AlertInfo:
     matched_keywords: List[str] | None = None
     duo_checks: Dict[str, DuoCheckResult] = field(default_factory=dict)
     fuzzy_attribution: FuzzyAttribution | None = None
+    unknown_duo_ids: List[str] = field(default_factory=list)

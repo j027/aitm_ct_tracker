@@ -272,6 +272,38 @@ def format_duo_ids(
 _DUO_CHECK_DETAIL_LIMIT = 10
 
 
+def duo_similarweb_url(api_id: str) -> str:
+    """Return the Similarweb traffic lookup URL for a Duo API hostname."""
+    normalized = api_id.strip().lower()
+    return f"https://www.similarweb.com/website/api-{normalized}.duosecurity.com/#traffic"
+
+
+def format_duo_lookup_lines(
+    unknown_duo_ids: List[str],
+    duo_checks: Dict[str, DuoCheckResult] | None,
+) -> str | None:
+    """Build Similarweb lookup lines for valid, unknown Duo IDs."""
+    if not unknown_duo_ids or not duo_checks:
+        return None
+
+    lines: List[str] = []
+    for aid in unknown_duo_ids:
+        check = duo_checks.get(aid)
+        if not check or check.status != "valid":
+            continue
+        hostname = f"api-{aid.strip().lower()}.duosecurity.com"
+        url = duo_similarweb_url(aid)
+        lines.append(f"`{hostname}` — [Similarweb traffic]({url})")
+
+    if not lines:
+        return None
+    if len(lines) > _DUO_CHECK_DETAIL_LIMIT:
+        omitted = len(lines) - _DUO_CHECK_DETAIL_LIMIT
+        lines = lines[:_DUO_CHECK_DETAIL_LIMIT]
+        lines.append(f"... and {omitted} more")
+    return "\n".join(lines)
+
+
 def format_duo_check_lines(
     api_ids: List[str],
     duo_checks: Dict[str, DuoCheckResult] | None,

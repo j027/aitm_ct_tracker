@@ -12,6 +12,7 @@ from .utils import (
     calculate_freshness,
     format_duo_check_lines,
     format_duo_ids,
+    format_duo_lookup_lines,
     format_fuzzy_attribution,
     possible_target_label,
 )
@@ -69,6 +70,11 @@ def build_apprise_alert(alert: AlertInfo) -> str:
         if duo_check_lines:
             lines.append("**Duo Hostname Check:**")
             lines.append(duo_check_lines)
+
+        duo_lookup_lines = format_duo_lookup_lines(alert.unknown_duo_ids, alert.duo_checks)
+        if duo_lookup_lines:
+            lines.append("**Similarweb Lookup (valid Duo, unknown target):**")
+            lines.append(duo_lookup_lines)
 
     lines.append("")
 

@@ -6,7 +6,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from ct_watcher.domain_checks import DUO_INVALID_HOSTNAME, check_duo_hostnames
 from ct_watcher.models import DuoCheckResult
-from ct_watcher.utils import format_duo_check_lines, format_duo_ids
+from ct_watcher.utils import (
+    duo_similarweb_url,
+    format_duo_check_lines,
+    format_duo_ids,
+    format_duo_lookup_lines,
+)
 
 
 class TestCheckDuoHostnames:
@@ -155,6 +160,56 @@ class TestFormatDuoCheckLines:
         checks = {aid: DuoCheckResult("invalid", ["54.241.191.167"]) for aid in api_ids}
 
         lines = format_duo_check_lines(api_ids, checks)
+
+        assert lines is not None
+        assert "api-id009.duosecurity.com" in lines
+        assert "api-id010.duosecurity.com" not in lines
+        assert "... and 2 more" in lines
+
+
+class TestDuoSimilarwebLookup:
+    def test_url_is_lowercased_with_traffic_fragment(self):
+        assert duo_similarweb_url("ABC123") == (
+            "https://www.similarweb.com/website/api-abc123.duosecurity.com/#traffic"
+        )
+
+    def test_valid_unknown_id_gets_lookup_line(self):
+        checks = {"abcde": DuoCheckResult("valid", ["3.145.240.61"])}
+
+        lines = format_duo_lookup_lines(["abcde"], checks)
+
+        assert lines == (
+            "`api-abcde.duosecurity.com` — [Similarweb traffic]"
+            "(https://www.similarweb.com/website/api-abcde.duosecurity.com/#traffic)"
+        )
+
+    def test_non_valid_and_missing_checks_are_skipped(self):
+        checks = {
+            "invalid1": DuoCheckResult("invalid", ["54.241.191.167"]),
+            "unknown1": DuoCheckResult("unknown", []),
+            "valid123": DuoCheckResult("valid", ["3.145.240.61"]),
+        }
+
+        lines = format_duo_lookup_lines(["invalid1", "unknown1", "missing", "valid123"], checks)
+
+        assert lines is not None
+        assert "invalid1" not in lines
+        assert "unknown1" not in lines
+        assert "missing" not in lines
+        assert "api-valid123.duosecurity.com" in lines
+
+    def test_no_valid_unknown_ids_returns_none(self):
+        checks = {"abcde": DuoCheckResult("invalid", ["54.241.191.167"])}
+
+        assert format_duo_lookup_lines(["abcde"], checks) is None
+        assert format_duo_lookup_lines([], checks) is None
+        assert format_duo_lookup_lines(["abcde"], None) is None
+
+    def test_lines_are_capped(self):
+        api_ids = [f"id{i:03d}" for i in range(12)]
+        checks = {aid: DuoCheckResult("valid", ["3.145.240.61"]) for aid in api_ids}
+
+        lines = format_duo_lookup_lines(api_ids, checks)
 
         assert lines is not None
         assert "api-id009.duosecurity.com" in lines

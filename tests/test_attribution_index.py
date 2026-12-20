@@ -182,6 +182,14 @@ class TestAliasEvidence:
         assert index.alias_identities("abcde") == frozenset()
         assert index.alias_identities("valid1") == frozenset({COASTAL_IDENTITY})
 
+    def test_date_like_ids_are_not_indexed(self):
+        index = AttributionIndex()
+
+        index.record_attributed_alert(["20261218", "valid1"], [], COASTAL, "alert-1", EMPTY_NOISE)
+
+        assert index.alias_identities("20261218") == frozenset()
+        assert index.alias_identities("valid1") == frozenset({COASTAL_IDENTITY})
+
     def test_invalid_target_info_fails_fast(self):
         index = AttributionIndex()
         with pytest.raises(ValueError, match="target name and email"):

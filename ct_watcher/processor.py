@@ -42,7 +42,7 @@ from .utils import (
     extract_target_id,
     find_matching_keywords,
     is_base_domain_only_cert,
-    is_common_word_id,
+    is_ignored_api_id,
     ids_for_target,
     match_keyword_targets,
 )
@@ -408,7 +408,9 @@ def _handle_known_attacker(
         seen = set()
         for d in all_domains:
             candidate_id = extract_target_id(d.strip().lower())
-            if candidate_id:
+            if candidate_id and not is_ignored_api_id(
+                candidate_id, state.noise_dictionary, state.target_mapping
+            ):
                 seen.add(candidate_id)
         api_ids = list(seen)
 
@@ -686,7 +688,9 @@ def process_message(message_str: str) -> None:
 
                 if DOMAIN_REGEX.match(domain):
                     aid = extract_target_id(domain)
-                    if aid and not is_common_word_id(aid, state.noise_dictionary):
+                    if aid and not is_ignored_api_id(
+                        aid, state.noise_dictionary, state.target_mapping
+                    ):
                         if aid not in matched_patterns:
                             matched_patterns[aid] = domain
 

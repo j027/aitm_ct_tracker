@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import date
 from typing import Dict, List
 
 from publicsuffixlist import PublicSuffixList
@@ -51,12 +52,52 @@ def is_common_word_id(api_id: str | None, noise: NoiseDictionary) -> bool:
     return any(pattern.fullmatch(candidate) for pattern in noise.patterns)
 
 
-def extract_all_target_ids(all_domains: List[str], noise: NoiseDictionary) -> Dict[str, str]:
+def is_date_like_id(api_id: str | None) -> bool:
+    """Return True if the API ID is an 8-digit YYYYMMDD calendar date.
+
+    Restricts years to 2000-2099 to limit accidental matches against
+    numeric Duo IDs.
+    """
+    if not api_id or len(api_id) != 8 or not api_id.isascii() or not api_id.isdigit():
+        return False
+
+    year = int(api_id[:4])
+    if year < 2000 or year > 2099:
+        return False
+
+    try:
+        date(year, int(api_id[4:6]), int(api_id[6:8]))
+    except ValueError:
+        return False
+    return True
+
+
+def is_ignored_api_id(
+    api_id: str | None,
+    noise: NoiseDictionary,
+    target_mapping: Dict[str, Dict[str, str]],
+) -> bool:
+    """Return True if an API ID should be ignored, unless it is a known target."""
+    if not api_id:
+        return False
+
+    candidate = api_id.lower()
+    if candidate in target_mapping:
+        return False
+    return is_common_word_id(candidate, noise) or is_date_like_id(candidate)
+
+
+def extract_all_target_ids(
+    all_domains: List[str],
+    noise: NoiseDictionary,
+    target_mapping: Dict[str, Dict[str, str]],
+) -> Dict[str, str]:
     """Extract all unique Duo api-IDs from a certificate's domain list.
 
     Scans every domain for an ``api-<ID>.`` pattern, filters out common-word
-    false positives, and returns a dict mapping each unique api-ID to the
-    first domain it was found on.
+    and date-like false positives (unless configured as a target), and
+    returns a dict mapping each unique api-ID to the first domain it was
+    found on.
 
     Returns:
         ``{api_id: first_matching_domain}``, empty dict if none found.
@@ -67,7 +108,7 @@ def extract_all_target_ids(all_domains: List[str], noise: NoiseDictionary) -> Di
         if not DOMAIN_REGEX.match(domain):
             continue
         api_id = extract_target_id(domain)
-        if not api_id or is_common_word_id(api_id, noise):
+        if not api_id or is_ignored_api_id(api_id, noise, target_mapping):
             continue
         if api_id not in results:
             results[api_id] = domain

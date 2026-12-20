@@ -11,7 +11,7 @@ from typing import DefaultDict, Dict, FrozenSet, List, Set, Tuple
 
 from .config import ALERTS_CSV_FILE, PathInput
 from .models import FuzzyAttribution, NoiseDictionary
-from .utils import is_common_word_id
+from .utils import is_common_word_id, is_date_like_id, is_ignored_api_id
 
 MIN_OBSERVED_ID_LENGTH = 6
 MAX_EDIT_DISTANCE = 2
@@ -133,7 +133,7 @@ def _unresolved_observed_ids(
             continue
         if observed_id in target_mapping:
             continue
-        if is_common_word_id(observed_id, noise_dictionary):
+        if is_ignored_api_id(observed_id, noise_dictionary, target_mapping):
             continue
         observed_ids.append(observed_id)
     return observed_ids
@@ -302,7 +302,7 @@ class AttributionIndex:
             alias = raw_id.strip().lower()
             if len(alias) < MIN_OBSERVED_ID_LENGTH:
                 continue
-            if is_common_word_id(alias, noise_dictionary):
+            if is_common_word_id(alias, noise_dictionary) or is_date_like_id(alias):
                 continue
             aliases.add(alias)
 

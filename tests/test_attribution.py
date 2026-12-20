@@ -127,6 +127,11 @@ class TestCanonicalDuoAttribution:
 
         assert resolve_canonical_duo_id(["aabb22"], _target_mapping(), noise) is None
 
+    def test_date_like_id_is_not_fuzzy_matched(self):
+        mapping = {"20261219": {"name": "Example University", "email": "security@example.test"}}
+
+        assert resolve_canonical_duo_id(["20261218"], mapping, EMPTY_NOISE) is None
+
     def test_exact_id_is_left_to_direct_matching(self):
         assert resolve_canonical_duo_id(["aa11bb22"], _target_mapping(), EMPTY_NOISE) is None
 

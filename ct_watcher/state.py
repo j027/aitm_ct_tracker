@@ -14,6 +14,7 @@ class WatcherState:
 
     # Deduplication sets
     alerted_certificates: Set[str] = field(default_factory=set)
+    alerted_serials: Set[str] = field(default_factory=set)
 
     # Known data (loaded from files)
     known_attacker_domains: Set[str] = field(default_factory=set)
@@ -43,8 +44,9 @@ class WatcherState:
     stats_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def clear_alerted_certificates(self):
-        """Clear alerted certificates set."""
+        """Clear alerted certificate deduplication sets."""
         self.alerted_certificates.clear()
+        self.alerted_serials.clear()
 
     def increment_cert_count(self):
         """Count one processed certificate."""

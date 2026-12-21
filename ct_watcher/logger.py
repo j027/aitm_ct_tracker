@@ -47,6 +47,7 @@ _COLUMNS = [
     "fuzzy_target_email",
     "fuzzy_evidence",
     "duo_similarweb_urls",
+    "issuer",
 ]
 
 _LIST_FIELDS = {

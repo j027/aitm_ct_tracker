@@ -19,6 +19,7 @@ from .loaders import (
     load_attacker_ips,
     load_watched_org_ids,
     load_noise_words,
+    load_recent_alerted_certificates,
 )
 from .cdn_fetcher import load_cdn_networks, log_cdn_stats
 from .websocket_client import run_websocket_client
@@ -40,6 +41,13 @@ def main() -> None:
     state.attacker_ips_data = load_attacker_ips()
     state.watched_org_ids = load_watched_org_ids()
     state.noise_dictionary = load_noise_words()
+
+    # Seed alert deduplication from alerts written before the last restart.
+    recent_cert_ids, recent_serials = load_recent_alerted_certificates()
+    with state.lock:
+        state.alerted_certificates.update(recent_cert_ids)
+        state.alerted_serials.update(recent_serials)
+
     state.attribution_index = build_attribution_index(
         state.target_mapping,
         state.keyword_targets,

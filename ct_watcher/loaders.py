@@ -1,23 +1,29 @@
 """File loading functions for CT Watcher."""
 
+import csv
+import io
 import json
 import os
 import ipaddress
 import re
-from typing import Dict, List, Optional, Set, Any
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .config import (
+    ALERTS_CSV_FILE,
     KNOWN_DOMAINS_FILE,
     TARGETS_FILE,
     EMAIL_TEMPLATE_FILE,
     ATTACKER_IPS_FILE,
     KNOWN_IPS_FILE,
+    MAX_CERT_AGE_SECONDS,
     WATCHED_ORG_IDS_FILE,
     NOISE_WORDS_FILE,
     PathInput,
 )
 from .console import log
 from .models import NoiseDictionary
+from .utils import normalize_serial
 
 DEFAULT_EMAIL_TEMPLATE = """To the Security Team,
 
@@ -322,3 +328,98 @@ def load_watched_org_ids(filepath: PathInput = WATCHED_ORG_IDS_FILE) -> Set[str]
         log(f"[!] Error loading watched org IDs: {e}")
 
     return watched
+
+
+_TAIL_CHUNK_BYTES = 64 * 1024
+_RECORD_START_RE = re.compile(rb"^\d{4}-\d{2}-\d{2}T", re.MULTILINE)
+
+
+def _parse_alert_timestamp(value: str, filepath: PathInput) -> datetime:
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError as e:
+        raise ValueError(f"{filepath}: invalid alert_timestamp {value!r}") from e
+    if timestamp.tzinfo is None:
+        raise ValueError(f"{filepath}: alert_timestamp is missing timezone: {value!r}")
+    return timestamp
+
+
+def _read_recent_alert_rows(filepath: PathInput, cutoff: datetime) -> List[Dict[str, str]]:
+    """Read rows at the end of alerts.csv back to ``cutoff``.
+
+    The file is append-only in chronological order, so scanning backwards
+    stops as soon as a row older than ``cutoff`` is encountered instead of
+    parsing the whole history.
+    """
+    with open(filepath, "rb") as f:
+        header_line = f.readline()
+        if not header_line.strip():
+            return []
+        header = next(csv.reader([header_line.decode("utf-8").rstrip("\r\n")]))
+        missing = {"alert_timestamp", "serial_number"} - set(header)
+        if missing:
+            raise ValueError(f"{filepath}: alerts CSV header is missing columns: {sorted(missing)}")
+
+        header_end = f.tell()
+        f.seek(0, os.SEEK_END)
+        file_size = f.tell()
+        chunk_size = _TAIL_CHUNK_BYTES
+
+        while True:
+            start = max(header_end, file_size - chunk_size)
+            f.seek(start)
+            raw = f.read()
+            if start > header_end:
+                match = _RECORD_START_RE.search(raw)
+                if match is None:
+                    chunk_size *= 2
+                    continue
+                raw = raw[match.start() :]
+            text = header_line.decode("utf-8") + raw.decode("utf-8")
+            rows = list(csv.DictReader(io.StringIO(text), restval=""))
+            if start == header_end or not rows:
+                break
+            first_timestamp = _parse_alert_timestamp(rows[0]["alert_timestamp"], filepath)
+            if first_timestamp < cutoff:
+                break
+            chunk_size *= 2
+
+    recent_rows = []
+    for row in rows:
+        timestamp = _parse_alert_timestamp(row.get("alert_timestamp") or "", filepath)
+        if timestamp >= cutoff:
+            recent_rows.append(row)
+    return recent_rows
+
+
+def load_recent_alerted_certificates(
+    filepath: PathInput = ALERTS_CSV_FILE,
+    max_age_seconds: int = MAX_CERT_AGE_SECONDS,
+) -> Tuple[Set[str], Set[str]]:
+    """Load recently alerted certificate identities from alerts.csv.
+
+    Returns ``(cert_ids, serials)`` where ``cert_ids`` are ``issuer|serial``
+    identities for rows that logged an issuer, and ``serials`` contains every
+    recent normalized serial (covering legacy rows written before the issuer
+    column existed).
+    """
+    if not os.path.exists(filepath):
+        return set(), set()
+
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+    rows = _read_recent_alert_rows(filepath, cutoff)
+
+    cert_ids: Set[str] = set()
+    serials: Set[str] = set()
+    for row in rows:
+        serial = normalize_serial(row.get("serial_number") or "")
+        if not serial:
+            raise ValueError(f"{filepath}: alert row is missing serial_number")
+        serials.add(serial)
+        issuer = (row.get("issuer") or "").strip()
+        if issuer:
+            cert_ids.add(f"{issuer}|{serial}")
+
+    if serials:
+        log(f"[*] Loaded {len(serials)} recent alerted serials from {filepath}")
+    return cert_ids, serials

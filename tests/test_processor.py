@@ -5,6 +5,8 @@ import threading
 import time
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from ct_watcher import state
@@ -421,12 +423,23 @@ class TestCertificateId:
 
 class TestClaimCertificate:
     def test_first_claim_wins(self):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         assert _claim_certificate("issuer|AAAA") is True
         assert _claim_certificate("issuer|AAAA") is False
+        assert "AAAA" in state.state.alerted_serials
+
+    def test_seeded_serial_blocks_claim(self):
+        state.state.clear_alerted_certificates()
+        state.state.alerted_serials.add("AAAA")
+        assert _claim_certificate("issuer|AAAA") is False
+
+    def test_invalid_certificate_id_without_separator_is_rejected(self):
+        state.state.clear_alerted_certificates()
+        with pytest.raises(ValueError, match="Invalid certificate ID"):
+            _claim_certificate("AAAA")
 
     def test_concurrent_claims_only_one_wins(self):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         results = []
         results_lock = threading.Lock()
 
@@ -469,7 +482,7 @@ class TestHandlerCertificateDedup:
         return result, finalize
 
     def test_same_certificate_alerts_once(self):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         first, first_finalize = self._run_known_attacker("issuer|AAAA")
         second, second_finalize = self._run_known_attacker("issuer|AAAA")
 
@@ -479,7 +492,7 @@ class TestHandlerCertificateDedup:
         assert second_finalize.call_count == 0
 
     def test_different_certificates_with_shared_san_both_alert(self):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         first, first_finalize = self._run_known_attacker("issuer|AAAA")
         second, second_finalize = self._run_known_attacker("issuer|BBBB")
 
@@ -489,7 +502,7 @@ class TestHandlerCertificateDedup:
         assert second_finalize.call_count == 1
 
     def test_low_confidence_pattern_does_not_claim_certificate(self):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         with (
             patch("ct_watcher.processor.get_nameservers", return_value=(False, [])),
             patch("ct_watcher.processor.get_domain_info", return_value=(None, None)),
@@ -508,7 +521,7 @@ class TestHandlerCertificateDedup:
         assert "issuer|CCCC" not in state.state.alerted_certificates
 
     def test_high_confidence_pattern_claims_certificate(self):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         with (
             patch(
                 "ct_watcher.processor.get_nameservers",
@@ -550,7 +563,7 @@ class TestPatternKeywordEnrichment:
         self.original_duo = state.state.target_mapping
         self.original_keyword = state.state.keyword_targets
         self.original_known_attacker_domains = state.state.known_attacker_domains
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         state.state.known_attacker_domains = set()
         state.state.target_mapping = {"abcde": self.DUO_TARGET}
         state.state.keyword_targets = {"examkeyword": self.KEYWORD_TARGET}
@@ -559,7 +572,7 @@ class TestPatternKeywordEnrichment:
         state.state.target_mapping = self.original_duo
         state.state.keyword_targets = self.original_keyword
         state.state.known_attacker_domains = self.original_known_attacker_domains
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
 
     def _message(self):
         leaf_cert = {
@@ -606,6 +619,7 @@ class TestPatternKeywordEnrichment:
         assert alert.target_info["email"] == "duo@example.edu"
         assert alert.keyword == "examkeyword"
         assert alert.matched_keywords == ["examkeyword"]
+        assert alert.issuer == "/C=US/O=Test/CN=Test"
 
 
 class TestCertificateAgeGuard:
@@ -622,7 +636,7 @@ class TestCertificateAgeGuard:
         return json.dumps({"message_type": "certificate_update", "data": {"leaf_cert": leaf_cert}})
 
     def _run(self, message):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         state.state.cert_count = 0
         with (
             patch("ct_watcher.processor.time.time", return_value=self.NOW),
@@ -661,11 +675,38 @@ class TestCertificateAgeGuard:
         assert any("invalid not_before" in str(call.args[0]) for call in log.call_args_list)
 
 
+class TestRestartDedupSeed:
+    NOW = 1_700_000_000.0
+
+    def test_seeded_serial_skips_message_before_handler(self):
+        state.state.clear_alerted_certificates()
+        state.state.alerted_serials.add("SEEDED")
+        leaf_cert = {
+            "all_domains": ["api-1234abcd.evil-known.test"],
+            "issuer": {"aggregated": "/C=US/O=Test/CN=Test"},
+            "serial_number": "SEEDED",
+            "not_before": self.NOW - 300,
+        }
+        message = json.dumps(
+            {"message_type": "certificate_update", "data": {"leaf_cert": leaf_cert}}
+        )
+        try:
+            with (
+                patch("ct_watcher.processor.time.time", return_value=self.NOW),
+                patch("ct_watcher.processor.is_known_attacker_domain", return_value=True),
+                patch("ct_watcher.processor._handle_known_attacker") as handler,
+            ):
+                process_message(message)
+            handler.assert_not_called()
+        finally:
+            state.state.clear_alerted_certificates()
+
+
 class TestAutoGeneratedBaseCertSkip:
     NOW = 1_700_000_000.0
 
     def setup_method(self):
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         state.state.cert_count = 0
 
     def _message(self, all_domains, serial="ABCDEF", not_before=None):
@@ -772,13 +813,13 @@ class TestDateLikeDuoIdFilter:
         self.original_keyword_targets = state.state.keyword_targets
         state.state.target_mapping = {}
         state.state.keyword_targets = {}
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         state.state.cert_count = 0
 
     def teardown_method(self):
         state.state.target_mapping = self.original_target_mapping
         state.state.keyword_targets = self.original_keyword_targets
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         state.state.cert_count = 0
 
     def _message(self, all_domains, serial):
@@ -860,7 +901,7 @@ class TestKeywordExclusionsInProcessing:
                 "exclude_domains": ["example.edu"],
             }
         }
-        state.state.alerted_certificates.clear()
+        state.state.clear_alerted_certificates()
         state.state.cert_count = 0
         try:
             with (

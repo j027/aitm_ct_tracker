@@ -45,6 +45,7 @@ from .utils import (
     is_ignored_api_id,
     ids_for_target,
     match_keyword_targets,
+    normalize_serial,
 )
 
 
@@ -82,21 +83,39 @@ def _certificate_id(leaf_cert: dict) -> str | None:
     precert and final and is often the bogus empty-string hash on tiled
     logs). Returns None when the serial number is missing.
     """
-    serial = (leaf_cert.get("serial_number") or "").replace(":", "").strip().upper()
+    serial = normalize_serial(leaf_cert.get("serial_number") or "")
     if not serial:
         return None
     issuer = (leaf_cert.get("issuer") or {}).get("aggregated") or ""
     return f"{issuer}|{serial}"
 
 
+def _serial_from_cert_id(cert_id: str) -> str:
+    """Return the normalized serial portion of an issuer|serial certificate ID."""
+    _, sep, serial = cert_id.rpartition("|")
+    if not sep:
+        raise ValueError(f"Invalid certificate ID (missing issuer separator): {cert_id!r}")
+    return serial
+
+
+def _certificate_already_alerted(cert_id: str) -> bool:
+    """Check both the full identity and the serial fallback. Caller must hold state.lock."""
+    return (
+        cert_id in state.alerted_certificates
+        or _serial_from_cert_id(cert_id) in state.alerted_serials
+    )
+
+
 def _claim_certificate(cert_id: str) -> bool:
     """Atomically claim a certificate for alerting. False if already claimed."""
+    serial = _serial_from_cert_id(cert_id)
     with state.lock:
-        if cert_id in state.alerted_certificates:
+        if _certificate_already_alerted(cert_id):
             return False
         if len(state.alerted_certificates) > ALERTED_CERTIFICATES_LIMIT:
             state.clear_alerted_certificates()
         state.alerted_certificates.add(cert_id)
+        state.alerted_serials.add(serial)
         return True
 
 
@@ -160,6 +179,7 @@ def _finalize_alert(
     matched_keywords: List[str] | None,
     keyword: str | None = None,
     keyword_match_domains: List[str] | None = None,
+    issuer: str | None = None,
 ) -> None:
     """Resolve targets, send per-target emails, build and dispatch alert.
 
@@ -331,6 +351,7 @@ def _finalize_alert(
         certkit_url=certkit_url,
         sha256=sha256,
         serial_number=serial_number,
+        issuer=issuer,
         keyword=keyword,
         keyword_match_domains=keyword_match_domains if keyword else None,
         matched_keywords=matched_keywords if keyword else None,
@@ -381,6 +402,7 @@ def _handle_known_attacker(
     keyword: str | None = None,
     keyword_match_domains: List[str] | None = None,
     matched_keywords: List[str] | None = None,
+    issuer: str | None = None,
 ) -> bool:
     """Handle known attacker domain detection. Returns True if alert was sent."""
     if not _claim_certificate(cert_id):
@@ -433,6 +455,7 @@ def _handle_known_attacker(
         certkit_url=certkit_url,
         sha256=sha256,
         serial_number=serial_number,
+        issuer=issuer,
         keyword=keyword,
         keyword_match_domains=keyword_match_domains,
         matched_keywords=matched_keywords,
@@ -452,6 +475,7 @@ def _handle_pattern_match(
     keyword: str | None = None,
     keyword_match_domains: List[str] | None = None,
     matched_keywords: List[str] | None = None,
+    issuer: str | None = None,
 ) -> bool:
     """Handle pattern match detection. Returns True if alert was sent."""
     log(f"[+] Potential match: {domain}")
@@ -539,6 +563,7 @@ def _handle_pattern_match(
         certkit_url=certkit_url,
         sha256=sha256,
         serial_number=serial_number,
+        issuer=issuer,
         matched_keywords=matched_keywords,
         keyword=keyword,
         keyword_match_domains=keyword_match_domains,
@@ -557,6 +582,7 @@ def _handle_keyword_match(
     sha256: str | None = None,
     serial_number: str | None = None,
     matched_keywords: List[str] | None = None,
+    issuer: str | None = None,
 ) -> bool:
     """Handle keyword-only match (no known attacker, no Duo pattern).
 
@@ -614,6 +640,7 @@ def _handle_keyword_match(
         certkit_url=certkit_url,
         sha256=sha256,
         serial_number=serial_number,
+        issuer=issuer,
         keyword=keyword,
         keyword_match_domains=keyword_match_domains,
         matched_keywords=matched_keywords,
@@ -642,6 +669,7 @@ def process_message(message_str: str) -> None:
             return
 
         # Create unique certificate identifier (issuer + serial)
+        issuer = (leaf_cert.get("issuer") or {}).get("aggregated") or ""
         cert_id = _certificate_id(leaf_cert)
         if cert_id is None:
             log("[!] Skipping certificate without serial number")
@@ -654,7 +682,7 @@ def process_message(message_str: str) -> None:
 
         # Check if already processed
         with state.lock:
-            if cert_id in state.alerted_certificates:
+            if _certificate_already_alerted(cert_id):
                 return
 
         # Certificate freshness guard -- do not remove.
@@ -753,6 +781,7 @@ def process_message(message_str: str) -> None:
                 keyword=ka_keyword,
                 keyword_match_domains=ka_kw_domains,
                 matched_keywords=ka_matched_keywords,
+                issuer=issuer,
             )
         elif matched_patterns:
             # A pattern match can also carry a keyword for a different
@@ -784,6 +813,7 @@ def process_message(message_str: str) -> None:
                 keyword=kw_id,
                 keyword_match_domains=kw_domains,
                 matched_keywords=kw_matched_keywords,
+                issuer=issuer,
             )
         elif keyword_matches:
             # Keyword-only matches — each unique keyword fires its own
@@ -811,6 +841,7 @@ def process_message(message_str: str) -> None:
                     sha256,
                     serial_number,
                     matched_keywords=kw_matched_keywords,
+                    issuer=issuer,
                 )
 
     except Exception as e:

@@ -25,6 +25,11 @@ def defang_domain(domain: str) -> str:
     return domain.replace(".", "[.]")
 
 
+def normalize_serial(serial: str) -> str:
+    """Normalize a certificate serial for identity comparisons."""
+    return serial.replace(":", "").strip().upper()
+
+
 def extract_target_id(domain: str) -> str | None:
     """Extract the ID from a domain matching our pattern.
 

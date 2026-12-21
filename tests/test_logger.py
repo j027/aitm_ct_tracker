@@ -29,6 +29,7 @@ def _make_alert(**overrides):
         certkit_url="https://www.certkit.io/tools/ct-logs/certificate?sha256=abcd1234",
         sha256="ab:cd:12:34:56:78",
         serial_number="04ABC123",
+        issuer="/C=US/O=Test/CN=Test CA",
     )
     defaults.update(overrides)
     return AlertInfo(**defaults)
@@ -54,6 +55,7 @@ class TestCsvLogging:
             assert row["domain_count"] == "2"
             assert row["sha256"] == "ab:cd:12:34:56:78"
             assert row["serial_number"] == "04ABC123"
+            assert row["issuer"] == "/C=US/O=Test/CN=Test CA"
             assert row["certkit_url"] == (
                 "https://www.certkit.io/tools/ct-logs/certificate?sha256=abcd1234"
             )
@@ -153,8 +155,10 @@ class TestCsvLogging:
             assert rows[0]["fuzzy_target_name"] == ""
             assert rows[0]["fuzzy_target_email"] == ""
             assert rows[0]["fuzzy_evidence"] == ""
+            assert rows[0]["issuer"] == ""
             assert rows[1]["duo_status"] == "abcde:invalid"
             assert rows[1]["duo_a_records"] == "abcde:54.241.191.167"
+            assert rows[1]["issuer"] == "/C=US/O=Test/CN=Test CA"
         finally:
             os.unlink(tmp)
 

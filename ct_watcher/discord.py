@@ -314,6 +314,15 @@ def build_embed(
             }
         )
 
+    if alert.reregistered:
+        embed["fields"].append(
+            {
+                "name": "⚠️ Re-registration",
+                "value": "registered again since it was listed",
+                "inline": False,
+            }
+        )
+
     # Add nameserver information
     if alert.nameservers_list is not None:
         cloudflare_status = "✅ Yes" if alert.is_cloudflare else "❌ No"
@@ -570,6 +579,14 @@ def _build_minimal_embed(alert: AlertInfo) -> Dict[str, Any]:
         except Exception:
             reg_value = alert.reg_date
         fields.append({"name": "📅 Domain Registered", "value": reg_value, "inline": True})
+    if alert.reregistered:
+        fields.append(
+            {
+                "name": "⚠️ Re-registration",
+                "value": "registered again since it was listed",
+                "inline": False,
+            }
+        )
     if alert.confirmed_attacker_ip_matches:
         fields.append(
             {

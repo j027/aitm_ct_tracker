@@ -36,6 +36,7 @@ from .apprise import send_apprise_alert
 from .email_sender import send_automated_target_email
 from .logger import log_alert_to_csv
 from .early_warning_engine import early_warning_engine
+from .registration_history import is_reregistered_after_recorded
 from .console import log
 from .models import AlertInfo
 from .utils import (
@@ -359,6 +360,7 @@ def _finalize_alert(
         duo_checks=duo_checks,
         fuzzy_attribution=fuzzy_attribution,
         unknown_duo_ids=unknown_duo_ids,
+        reregistered=is_reregistered_after_recorded(domain, reg_date),
     )
 
     resolved_targets = []

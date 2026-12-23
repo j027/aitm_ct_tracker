@@ -76,3 +76,4 @@ class AlertInfo:
     duo_checks: Dict[str, DuoCheckResult] = field(default_factory=dict)
     fuzzy_attribution: FuzzyAttribution | None = None
     unknown_duo_ids: List[str] = field(default_factory=list)
+    reregistered: bool = False

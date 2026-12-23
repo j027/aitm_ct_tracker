@@ -84,6 +84,8 @@ def build_apprise_alert(alert: AlertInfo) -> str:
     lines.append(f"**Domain Count:** {len(alert.all_domains)}")
     lines.append(f"**Registrar:** {alert.registrar or 'Unknown'}")
     lines.append(f"**Domain Registered:** {alert.reg_date or 'Unknown'}")
+    if alert.reregistered:
+        lines.append("**⚠️ registered again since it was listed**")
     if alert.certkit_url:
         lines.append(f"**CertKit:** {alert.certkit_url}")
 

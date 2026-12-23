@@ -136,6 +136,7 @@ def log_alert_to_csv(alert: AlertInfo, log_path: PathInput | None = None) -> Non
     del row["not_before"]
     del row["duo_checks"]
     del row["unknown_duo_ids"]
+    row.pop("reregistered", None)
 
     with _csv_lock:
         write_header = not os.path.isfile(path) or os.path.getsize(path) == 0

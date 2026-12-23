@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check known attacker domains for expiration via WHOIS/RDAP.
+"""Check known attacker domains for expiration and re-registration.
 
 Usage:
     python expiry_checker.py              # check all domains, move expired ones
@@ -16,13 +16,21 @@ from typing import List, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ct_watcher.rdap import get_domain_status
+from ct_watcher.rdap import get_domain_status_details
+from ct_watcher.registration_history import (
+    load_recorded_registrations,
+    parse_registration_time,
+    registration_is_newer,
+)
 from ct_watcher.config import (
+    ALERTS_CSV_FILE,
+    EARLY_WARNINGS_CSV_FILE,
     EXPIRED_DOMAINS_FILE,
     KNOWN_DOMAINS_FILE,
     PathInput,
     ensure_dirs,
 )
+from ct_watcher.utils import get_base_domain
 
 
 def _parse_date(raw: str | None) -> datetime | None:
@@ -66,11 +74,6 @@ def _write_domains(filepath: PathInput, domains: List[str]) -> None:
                 f.write(f"{d}\n")
 
 
-def _defang(domain: str) -> str:
-    """Defang a domain by replacing . with [.]."""
-    return domain.replace(".", "[.]")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Check known attacker domains for expiration")
     parser.add_argument(
@@ -87,30 +90,53 @@ def main() -> None:
         print(f"[*] No domains found in {KNOWN_DOMAINS_FILE}")
         return
 
+    recorded = load_recorded_registrations(ALERTS_CSV_FILE, EARLY_WARNINGS_CSV_FILE)
     now = datetime.now(timezone.utc)
 
     active: List[Tuple[str, str, str]] = []
     expired: List[Tuple[str, str]] = []
     available: List[Tuple[str, str]] = []
     unknown: List[Tuple[str, str]] = []
+    reregistered: List[Tuple[str, str, str, str]] = []
+    no_recorded_date: List[Tuple[str, str]] = []
 
     for i, (un_defanged, defanged) in enumerate(entries, 1):
         print(f"\r[~] Checking {i}/{len(entries)}: {un_defanged}   ", end="", flush=True)
-        status, exp_date_raw = get_domain_status(un_defanged)
+        status, reg_date_raw, exp_date_raw = get_domain_status_details(un_defanged)
 
-        if status == "registered":
-            exp_dt = _parse_date(exp_date_raw)
-            if exp_dt is None:
-                unknown.append((un_defanged, defanged))
-            elif exp_dt <= now:
-                expired.append((un_defanged, defanged))
-            else:
-                remain = (exp_dt - now).days
-                active.append((un_defanged, defanged, f"{exp_dt.strftime('%Y-%m-%d')} ({remain}d)"))
-        elif status == "available":
-            available.append((un_defanged, defanged))
-        else:
+        if status not in {"registered", "available"}:
             unknown.append((un_defanged, defanged))
+            continue
+
+        base_domain = get_base_domain(un_defanged)
+        recorded_date = recorded.get(base_domain)
+        if recorded_date is None:
+            no_recorded_date.append((un_defanged, defanged))
+            continue
+        if status == "available":
+            available.append((un_defanged, defanged))
+            continue
+
+        current_registration = parse_registration_time(reg_date_raw)
+        if reg_date_raw and current_registration is None:
+            unknown.append((un_defanged, defanged))
+            continue
+        if current_registration is not None and registration_is_newer(
+            current_registration, recorded_date
+        ):
+            reregistered.append(
+                (un_defanged, defanged, current_registration.raw, recorded_date.raw)
+            )
+            continue
+
+        exp_dt = _parse_date(exp_date_raw)
+        if exp_dt is None:
+            unknown.append((un_defanged, defanged))
+        elif exp_dt <= now:
+            expired.append((un_defanged, defanged))
+        else:
+            remain = (exp_dt - now).days
+            active.append((un_defanged, defanged, f"{exp_dt.strftime('%Y-%m-%d')} ({remain}d)"))
 
     print("\n")
 
@@ -118,10 +144,13 @@ def main() -> None:
     expired.sort()
     available.sort()
     unknown.sort()
+    reregistered.sort()
+    no_recorded_date.sort()
 
     defanged_expired = [d[1] for d in expired]
     defanged_available = [d[1] for d in available]
-    all_to_move = defanged_expired + defanged_available
+    defanged_reregistered = [d[1] for d in reregistered]
+    all_to_move = defanged_expired + defanged_available + defanged_reregistered
 
     old_expired = [d[1] for d in _read_domains(EXPIRED_DOMAINS_FILE)]
     combined_expired = sorted(set(old_expired + all_to_move), key=str.lower)
@@ -130,6 +159,18 @@ def main() -> None:
         print(f"ACTIVE ({len(active)}):")
         for d, orig, exp_str in active:
             print(f"  {orig}  → expires {exp_str}")
+        print()
+
+    if reregistered:
+        print(f"RE-REGISTERED ({len(reregistered)}) — registration date is newer:")
+        for _d, orig, current, previous in reregistered:
+            print(f"  {orig}  → registered {current} (recorded {previous})")
+        print()
+
+    if no_recorded_date:
+        print(f"NO RECORDED DATE ({len(no_recorded_date)}) — no alerts.csv/early_warnings.csv row:")
+        for _d, orig in no_recorded_date:
+            print(f"  {orig}")
         print()
 
     if expired:
@@ -150,7 +191,7 @@ def main() -> None:
             print(f"  {orig}")
         print()
 
-    keeps = [d[1] for d in active] + [d[1] for d in unknown]
+    keeps = [d[1] for d in active] + [d[1] for d in unknown] + [d[1] for d in no_recorded_date]
     keeps.sort(key=str.lower)
 
     if all_to_move:

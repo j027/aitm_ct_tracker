@@ -251,6 +251,30 @@ def _query_rdap_with_status(base_domain: str, server: str) -> Tuple[Optional[int
     return (resp.status_code, None)
 
 
+def get_domain_status_details(
+    domain: str,
+) -> Tuple[str, Optional[str], Optional[str]]:
+    """Return (status, registration_date, expiration_date) via RDAP/WHOIS."""
+    base_domain = get_base_domain(domain)
+    tld = base_domain.rsplit(".", 1)[-1]
+    server = _get_rdap_server(tld)
+
+    if server:
+        status_code, data = _query_rdap_with_status(base_domain, server)
+        if status_code == 200 and data is not None:
+            return ("registered", _parse_reg_date(data), _parse_exp_date(data))
+        if status_code == 404:
+            return ("available", None, None)
+        return ("unknown", None, None)
+
+    registrar, reg_date, exp_date, is_available = whois_check_full(base_domain)
+    if is_available:
+        return ("available", None, None)
+    if reg_date is not None or exp_date is not None:
+        return ("registered", reg_date, exp_date)
+    return ("unknown", None, None)
+
+
 def get_domain_status(domain: str) -> Tuple[str, Optional[str]]:
     """Check domain registration status and expiration date via RDAP/WHOIS.
 
@@ -262,24 +286,5 @@ def get_domain_status(domain: str) -> Tuple[str, Optional[str]]:
     Uses RDAP when available for the TLD, falls back to WHOIS.
     Results are NOT cached (intended for batch checking).
     """
-    base_domain = get_base_domain(domain)
-    tld = base_domain.rsplit(".", 1)[-1]
-    server = _get_rdap_server(tld)
-
-    if server:
-        status_code, data = _query_rdap_with_status(base_domain, server)
-        if status_code == 200 and data is not None:
-            exp_date = _parse_exp_date(data)
-            return ("registered", exp_date)
-        if status_code == 404:
-            return ("available", None)
-        if status_code is not None:
-            return ("unknown", None)
-        return ("unknown", None)
-
-    registrar, reg_date, exp_date, is_available = whois_check_full(base_domain)
-    if is_available:
-        return ("available", None)
-    if exp_date is not None:
-        return ("registered", exp_date)
-    return ("unknown", None)
+    status, _reg_date, exp_date = get_domain_status_details(domain)
+    return (status, exp_date)

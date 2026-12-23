@@ -27,6 +27,17 @@ def test_date_only_same_day_timestamp_is_not_a_reregistration():
     assert registration_is_newer(parse_registration_time("2020-01-02T00:00:00Z"), recorded)
 
 
+def test_fractional_seconds_parse_with_any_digits():
+    short = parse_registration_time("2026-08-28T03:09:03.0Z")
+    assert short is not None
+    assert short.dt == parse_registration_time("2026-08-28T03:09:03Z").dt
+
+    long = parse_registration_time("2026-08-28T03:09:03.123456789+02:00")
+    assert long is not None
+    assert long.dt.microsecond == 123456
+    assert long.dt.isoformat() == "2026-08-28T01:09:03.123456+00:00"
+
+
 def test_expiry_checker_preserves_existing_domain_order(tmp_path, monkeypatch):
     import expiry_checker
 
@@ -87,6 +98,7 @@ def test_expiry_checker_reregistered_no_record_failed_and_dry_run(tmp_path, monk
         "failed[.]example.org\n"
         "norecord[.]example.edu\n"
         "available-no-record[.]example.org\n"
+        "expired-no-record[.]example.info\n"
     )
     expired.write_text("old[.]example.com\n")
     alerts.write_text(
@@ -100,6 +112,7 @@ def test_expiry_checker_reregistered_no_record_failed_and_dry_run(tmp_path, monk
         "failed.example.org": ("unknown", None, None),
         "norecord.example.edu": ("registered", "2020-01-01", "2099-01-01"),
         "available-no-record.example.org": ("available", None, None),
+        "expired-no-record.example.info": ("registered", "2020-01-01", "2020-01-01"),
     }
     monkeypatch.setattr(expiry_checker, "KNOWN_DOMAINS_FILE", str(known))
     monkeypatch.setattr(expiry_checker, "EXPIRED_DOMAINS_FILE", str(expired))
@@ -117,6 +130,7 @@ def test_expiry_checker_reregistered_no_record_failed_and_dry_run(tmp_path, monk
         "failed[.]example.org",
         "norecord[.]example.edu",
         "available-no-record[.]example.org",
+        "expired-no-record[.]example.info",
     }
     assert expired.read_text() == "old[.]example.com\n"
 
@@ -129,9 +143,10 @@ def test_expiry_checker_reregistered_no_record_failed_and_dry_run(tmp_path, monk
         "same[.]example.net",
         "failed[.]example.org",
         "norecord[.]example.edu",
-        "available-no-record[.]example.org",
     }
     assert expired.read_text().splitlines() == [
         "old[.]example.com",
         "rereg[.]example.com",
+        "available-no-record[.]example.org",
+        "expired-no-record[.]example.info",
     ]

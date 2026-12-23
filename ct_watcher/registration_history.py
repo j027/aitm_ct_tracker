@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import csv
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
 
 from .config import ALERTS_CSV_FILE, EARLY_WARNINGS_CSV_FILE, PathInput
 from .utils import get_base_domain
+
+_ISO_DATETIME_RE = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2})[T ](?P<time>\d{2}:\d{2}:\d{2})"
+    r"(?:\.(?P<fraction>\d+))?(?P<tz>Z|[+-]\d{2}:?\d{2})?$"
+)
 
 
 @dataclass(frozen=True)
@@ -38,9 +44,19 @@ def parse_registration_time(raw: str | None) -> Optional[RegistrationTime]:
     has_time = "T" in value or " " in value
     try:
         if has_time:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
+            match = _ISO_DATETIME_RE.match(value)
+            if match is None:
+                return None
+            fraction = (match.group("fraction") or "")[:6].ljust(6, "0")
+            time_part = match.group("time")
+            if match.group("fraction") is not None:
+                time_part += f".{fraction}"
+            tz = match.group("tz") or "+00:00"
+            if tz == "Z":
+                tz = "+00:00"
+            elif ":" not in tz:
+                tz = f"{tz[:3]}:{tz[3:]}"
+            parsed = datetime.fromisoformat(f"{match.group('date')}T{time_part}{tz}")
             parsed = parsed.astimezone(timezone.utc)
         else:
             parsed = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc)

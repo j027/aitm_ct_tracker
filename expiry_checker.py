@@ -112,7 +112,6 @@ def main() -> None:
         recorded_date = recorded.get(base_domain)
         if recorded_date is None:
             no_recorded_date.append((un_defanged, defanged))
-            continue
         if status == "available":
             available.append((un_defanged, defanged))
             continue
@@ -121,8 +120,10 @@ def main() -> None:
         if reg_date_raw and current_registration is None:
             unknown.append((un_defanged, defanged))
             continue
-        if current_registration is not None and registration_is_newer(
-            current_registration, recorded_date
+        if (
+            recorded_date is not None
+            and current_registration is not None
+            and registration_is_newer(current_registration, recorded_date)
         ):
             reregistered.append(
                 (un_defanged, defanged, current_registration.raw, recorded_date.raw)
@@ -167,7 +168,7 @@ def main() -> None:
         print()
 
     if no_recorded_date:
-        print(f"NO RECORDED DATE ({len(no_recorded_date)}) — no alerts.csv/early_warnings.csv row:")
+        print(f"NO RECORDED DATE ({len(no_recorded_date)}) — re-registration check skipped:")
         for _d, orig in no_recorded_date:
             print(f"  {orig}")
         print()

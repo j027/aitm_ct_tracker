@@ -196,23 +196,26 @@ class EarlyWarningStore:
         self.records: List[EarlyWarningRecord] = []
         self.by_domain: Dict[str, List[EarlyWarningRecord]] = {}
         self.batches: Dict[str, List[EarlyWarningRecord]] = {}
+        self._lock = threading.RLock()
 
     def load(self) -> None:
-        self.records = load_early_warning_records(self.path)
-        self.by_domain = {}
-        self.batches = {}
-        for record in self.records:
-            self._index(record)
+        with self._lock:
+            self.records = load_early_warning_records(self.path)
+            self.by_domain = {}
+            self.batches = {}
+            for record in self.records:
+                self._index(record)
 
     def _index(self, record: EarlyWarningRecord) -> None:
         self.by_domain.setdefault(record.domain, []).append(record)
         self.batches.setdefault(record.batch_id, []).append(record)
 
     def add_records(self, records: Sequence[EarlyWarningRecord]) -> None:
-        _append_records(self.path, records)
-        for record in records:
-            self.records.append(record)
-            self._index(record)
+        with self._lock:
+            _append_records(self.path, records)
+            for record in records:
+                self.records.append(record)
+                self._index(record)
 
     def _find_batch(self, profile: EarlyWarningProfile, reg_time) -> Optional[str]:
         if reg_time is None or not reg_time.has_time:
@@ -271,6 +274,19 @@ class EarlyWarningStore:
         now: datetime,
     ) -> Optional[PendingAlert]:
         """Apply the batch rules, append outcome rows, and return an alert if due."""
+        with self._lock:
+            return self._record_check_locked(
+                data, profile, possible_alerts=possible_alerts, now=now
+            )
+
+    def _record_check_locked(
+        self,
+        data: CandidateData,
+        profile: EarlyWarningProfile,
+        *,
+        possible_alerts: bool,
+        now: datetime,
+    ) -> Optional[PendingAlert]:
         reg_time = parse_registration_time(data.reg_date)
         batch_id = self._find_batch(profile, reg_time)
         if batch_id is None:

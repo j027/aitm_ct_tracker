@@ -1,4 +1,5 @@
 import csv
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from ct_watcher.early_warning import CandidateData, EarlyWarningStore
@@ -206,6 +207,30 @@ def test_date_only_registration_cannot_batch(tmp_path):
         store.record_check(data("example.net", date_only), profile(), possible_alerts=True, now=NOW)
         is None
     )
+
+
+def test_concurrent_domains_share_one_batch(tmp_path):
+    path = tmp_path / "warnings.csv"
+    store = EarlyWarningStore(path)
+    domains = [f"site{i}.example.com" for i in range(7)]
+
+    def check(domain):
+        registered = (NOW - timedelta(days=2, seconds=domains.index(domain))).isoformat()
+        return store.record_check(
+            data(domain, registered), profile(), possible_alerts=True, now=NOW
+        )
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = [result for result in pool.map(check, domains) if result is not None]
+
+    assert results
+    assert len({result.batch_id for result in results}) == 1
+    largest = max(results, key=lambda result: len(result.records))
+    assert {record.domain for record in largest.records} == set(domains)
+
+    with open(path) as f:
+        rows = list(csv.DictReader(f))
+    assert len({row["batch_id"] for row in rows}) == 1
 
 
 def test_possible_alerts_disabled_logs_only(tmp_path):

@@ -334,6 +334,12 @@ def _finalize_alert(
                 f" — {duo_similarweb_url(aid)}"
             )
 
+    try:
+        reregistered = is_reregistered_after_recorded(domain, reg_date)
+    except Exception as e:
+        log(f"[!] Re-registration check failed for {domain}: {e}")
+        reregistered = False
+
     alert = AlertInfo(
         domain=domain,
         all_domains=all_domains,
@@ -360,7 +366,7 @@ def _finalize_alert(
         duo_checks=duo_checks,
         fuzzy_attribution=fuzzy_attribution,
         unknown_duo_ids=unknown_duo_ids,
-        reregistered=is_reregistered_after_recorded(domain, reg_date),
+        reregistered=reregistered,
     )
 
     resolved_targets = []

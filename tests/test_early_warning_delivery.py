@@ -50,7 +50,7 @@ def test_message_contains_required_fields_and_marks_known_ip():
     message = build_early_warning_message(alert)
     assert "Likely attacker domain (known IP)" in message
     assert "example[.]com" in message
-    assert "Other domains in batch: example[.]net" in message
+    assert "Other domains in batch" not in message
     assert "Matches known attacker IP: 192.0.2.10" in message
     assert "Example Registrar" in message
     assert "ns1.example.net, ns2.example.net" in message
@@ -62,11 +62,11 @@ def test_early_destinations_have_no_fallback(monkeypatch):
     calls = []
     monkeypatch.setattr(
         "ct_watcher.early_warning_delivery.send_early_discord",
-        lambda *args: calls.append("discord"),
+        lambda *args: calls.append("discord") or True,
     )
     monkeypatch.setattr(
         "ct_watcher.early_warning_delivery.send_early_apprise",
-        lambda *args: calls.append("apprise"),
+        lambda *args: calls.append("apprise") or True,
     )
     monkeypatch.setattr(config, "DISCORD_WEBHOOK_EARLY", "")
     monkeypatch.setattr(config, "APPRISE_URLS_EARLY", "")
@@ -80,6 +80,53 @@ def test_early_destinations_have_no_fallback(monkeypatch):
     monkeypatch.setattr(config, "APPRISE_URLS_EARLY", "early-apprise")
     assert dispatch_early_warning(alert) is True
     assert calls == ["discord", "apprise"]
+
+
+def test_ten_domains_split_into_whole_domain_messages(monkeypatch):
+    alert = PendingAlert(
+        "batch-1",
+        "POSSIBLE",
+        [record(f"site{i}.example.com") for i in range(10)],
+    )
+    messages = []
+    monkeypatch.setattr(
+        "ct_watcher.early_warning_delivery.send_early_discord",
+        lambda message, url: messages.append(message) or True,
+    )
+
+    assert dispatch_early_warning(alert, discord_url="https://example.test/hook", apprise_urls="")
+
+    assert len(messages) > 1
+    assert all(len(message) <= 2000 for message in messages)
+    combined = "\n".join(messages)
+    assert "Other domains in batch" not in combined
+    for i in range(10):
+        domain_line = f"Domain: site{i}[.]example[.]com"
+        assert combined.count(domain_line) == 1
+        owner = next(message for message in messages if domain_line in message)
+        assert f"SHA-256: {'a' * 64}" in owner
+
+
+def test_failed_discord_send_is_not_counted(monkeypatch):
+    alert = PendingAlert("batch-1", "POSSIBLE", [record("example.com")])
+    monkeypatch.setattr(
+        "ct_watcher.early_warning_delivery.send_early_discord",
+        lambda message, url: False,
+    )
+    assert not dispatch_early_warning(
+        alert, discord_url="https://example.test/hook", apprise_urls=""
+    )
+
+    sent = []
+    scheduled = []
+    notifier = EarlyWarningNotifier(
+        dispatch_fn=lambda pending: False,
+        schedule_fn=lambda callback, delay: scheduled.append(callback),
+        on_sent=lambda: sent.append(True),
+    )
+    notifier.handle(alert)
+    scheduled[0]()
+    assert sent == []
 
 
 def test_notifier_waits_five_minutes_and_merges_same_batch():

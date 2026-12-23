@@ -10,6 +10,7 @@ from .config import (
     WATCHED_ORG_IDS_FILE,
     EMAIL_TEMPLATE_FILE,
     NOISE_WORDS_FILE,
+    EARLY_WARNING_PROFILES_FILE,
 )
 from .state import state
 from .loaders import (
@@ -19,6 +20,7 @@ from .loaders import (
     load_watched_org_ids,
     load_email_template,
     load_noise_words,
+    load_early_warning_profiles,
 )
 from .console import log
 
@@ -31,6 +33,7 @@ _WATCHED = (
     (WATCHED_ORG_IDS_FILE, "watched_org_ids", load_watched_org_ids, False),
     (EMAIL_TEMPLATE_FILE, "email_template", load_email_template, False),
     (NOISE_WORDS_FILE, "noise_dictionary", load_noise_words, False),
+    (EARLY_WARNING_PROFILES_FILE, "early_warning_profiles", load_early_warning_profiles, False),
 )
 
 
@@ -45,6 +48,11 @@ async def start_file_watcher() -> None:
         for filepath, attr, loader, is_dual in _WATCHED:
             try:
                 if not os.path.exists(filepath):
+                    if filepath == EARLY_WARNING_PROFILES_FILE and filepath in mtimes:
+                        mtimes.pop(filepath)
+                        result = await asyncio.to_thread(loader)
+                        setattr(state, attr, result)
+                        log("[*] Early-warning profiles removed — feature disabled")
                     continue
                 new_mtime = os.path.getmtime(filepath)
                 if filepath in mtimes and new_mtime <= mtimes[filepath]:

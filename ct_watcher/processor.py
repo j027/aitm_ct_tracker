@@ -35,6 +35,7 @@ from .discord import send_discord_alert
 from .apprise import send_apprise_alert
 from .email_sender import send_automated_target_email
 from .logger import log_alert_to_csv
+from .early_warning_engine import early_warning_engine
 from .console import log
 from .models import AlertInfo
 from .utils import (
@@ -697,6 +698,10 @@ def process_message(message_str: str) -> None:
             return
         if time.time() - not_before > MAX_CERT_AGE_SECONDS:
             return
+
+        # Early-warning candidates are queued off the alert path. No DNS or
+        # file I/O happens here.
+        early_warning_engine.enqueue_certificate(leaf_cert, all_domains)
 
         # Update stats
         state.increment_cert_count()

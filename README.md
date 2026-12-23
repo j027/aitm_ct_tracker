@@ -11,6 +11,7 @@ Monitors certificate transparency logs for AitM phishing infrastructure. Tracks 
 | `expired_domains.txt` | Expired/unregistered attacker domains. Watcher silently skips these. Managed by `expiry_checker.py`. |
 | `known_ips.txt` | Known attacker IPs, so low-confidence matches resolving here are upgraded. |
 | `watched_org_ids.txt` | Optional. Org IDs (one per line) whose alerts are also sent to `DISCORD_WEBHOOK_WATCHED`. |
+| `early_warning_profiles.json` | Optional. Nameserver-pair profiles for early-warning candidate checks. Hot-reloaded. |
 | `noise_words.txt` | Common `api-<id>` words to ignore, plus explicit trailing-digit patterns. Hot-reloaded. |
 
 `targets.json` supports three entry formats:
@@ -89,8 +90,8 @@ current working directory. To keep them elsewhere, set:
 
 | Variable | Default | Controls |
 |----------|---------|----------|
-| `CT_CONFIG_DIR` | `.` | Read-only inputs: `targets.json`, `email_template.txt`, `known_ips.txt`, `watched_org_ids.txt`, `known_domains.txt`, `expired_domains.txt` |
-| `CT_DATA_DIR` | `.` | Runtime output: `alerts.csv`, `attacker_ips.json`, `cdn_ranges_cache.json` |
+| `CT_CONFIG_DIR` | `.` | Read-only inputs: `targets.json`, `email_template.txt`, `known_ips.txt`, `watched_org_ids.txt`, `known_domains.txt`, `expired_domains.txt`, `early_warning_profiles.json` |
+| `CT_DATA_DIR` | `.` | Runtime output: `alerts.csv`, `early_warnings.csv`, `attacker_ips.json`, `cdn_ranges_cache.json` |
 
 For example:
 
@@ -105,6 +106,31 @@ CT_CONFIG_DIR=/etc/certsnipe CT_DATA_DIR=/var/lib/certsnipe python watcher.py
 code. `.env` stays in the working directory by default. If `CT_CONFIG_DIR` is set
 in the process environment, `$CT_CONFIG_DIR/.env` is also loaded for values not
 already set; working-directory values take precedence.
+
+## Early Warning Candidates
+
+`early_warning_profiles.json` configures nameserver pairs used to spot newly
+registered domains before they appear in phishing certificates. This feature is
+off when the file is absent. Candidate records go to `early_warnings.csv` and
+the early-warning destinations below. Promote a candidate by adding it to
+`known_domains.txt`.
+
+```json
+{
+  "example-pair": {
+    "nameservers": ["ns1.example.net", "ns2.example.net"],
+    "max_age_days": 90,
+    "batch_window_seconds": 300,
+    "min_batch_size": 2
+  }
+}
+```
+
+`registrars` is optional and contains case-insensitive registrar substrings.
+Records are appended to `early_warnings.csv` in `CT_DATA_DIR`. Send early
+warnings through dedicated destinations with `DISCORD_WEBHOOK_EARLY` and
+`APPRISE_URLS_EARLY`. If neither is set, only the CSV is written. Set
+`POSSIBLE_ALERTS=false` to keep only known-IP LIKELY alerts.
 
 ## Email Template
 
@@ -128,8 +154,12 @@ mailto links embedded in Discord alerts.
 Attackers register domains and let them expire after their campaigns. When
 expired domains get re-registered by unrelated parties, the watcher may
 fire false-positive alerts. Use `expiry_checker.py` to periodically audit
-your known domains and move expired ones to `expired_domains.txt` (which
-the watcher silently skips).
+your known domains and move expired or re-registered ones to
+`expired_domains.txt` (which the watcher silently skips). Re-registration is
+detected by comparing the registry registration date with the earliest date
+recorded in `alerts.csv` or `early_warnings.csv`. Normal alerts for a known
+domain also add a visible “registered again since it was listed” notice when
+its registration date is newer than that record.
 
 ```bash
 python expiry_checker.py              # check all domains, auto-move expired ones

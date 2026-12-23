@@ -45,9 +45,11 @@ print(json.dumps({
     "WATCHED_ORG_IDS_FILE": str(c.WATCHED_ORG_IDS_FILE),
     "KNOWN_DOMAINS_FILE": str(c.KNOWN_DOMAINS_FILE),
     "EXPIRED_DOMAINS_FILE": str(c.EXPIRED_DOMAINS_FILE),
+    "EARLY_WARNING_PROFILES_FILE": str(c.EARLY_WARNING_PROFILES_FILE),
     "NOISE_WORDS_FILE": str(c.NOISE_WORDS_FILE),
     "ATTACKER_IPS_FILE": str(c.ATTACKER_IPS_FILE),
     "ALERTS_CSV_FILE": str(c.ALERTS_CSV_FILE),
+    "EARLY_WARNINGS_CSV_FILE": str(c.EARLY_WARNINGS_CSV_FILE),
     "CDN_CACHE_FILE": str(c.CDN_CACHE_FILE),
 }))
 """
@@ -96,8 +98,10 @@ class TestPathOverrides:
         assert paths["WATCHED_ORG_IDS_FILE"] == "watched_org_ids.txt"
         assert paths["KNOWN_DOMAINS_FILE"] == "known_domains.txt"
         assert paths["EXPIRED_DOMAINS_FILE"] == "expired_domains.txt"
+        assert paths["EARLY_WARNING_PROFILES_FILE"] == "early_warning_profiles.json"
         assert paths["ATTACKER_IPS_FILE"] == "attacker_ips.json"
         assert paths["ALERTS_CSV_FILE"] == "alerts.csv"
+        assert paths["EARLY_WARNINGS_CSV_FILE"] == "early_warnings.csv"
         assert paths["CDN_CACHE_FILE"] == "cdn_ranges_cache.json"
         assert paths["NOISE_WORDS_FILE"] == str(Path(PROJECT_ROOT).resolve() / "noise_words.txt")
 
@@ -115,8 +119,12 @@ class TestPathOverrides:
         assert paths["WATCHED_ORG_IDS_FILE"] == str(config_dir / "watched_org_ids.txt")
         assert paths["KNOWN_DOMAINS_FILE"] == str(config_dir / "known_domains.txt")
         assert paths["EXPIRED_DOMAINS_FILE"] == str(config_dir / "expired_domains.txt")
+        assert paths["EARLY_WARNING_PROFILES_FILE"] == str(
+            config_dir / "early_warning_profiles.json"
+        )
         assert paths["ATTACKER_IPS_FILE"] == "attacker_ips.json"
         assert paths["ALERTS_CSV_FILE"] == "alerts.csv"
+        assert paths["EARLY_WARNINGS_CSV_FILE"] == "early_warnings.csv"
         assert paths["CDN_CACHE_FILE"] == "cdn_ranges_cache.json"
 
     def test_data_dir_only_moves_data_files(self, tmp_path):

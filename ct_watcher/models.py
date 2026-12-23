@@ -35,6 +35,18 @@ class FuzzyAttribution:
     observed_id: str | None = None
 
 
+@dataclass(frozen=True)
+class EarlyWarningProfile:
+    """A nameserver-pair profile for early-warning candidate checks."""
+
+    name: str
+    nameservers: FrozenSet[str]
+    max_age_days: float
+    batch_window_seconds: int
+    min_batch_size: int
+    registrars: Tuple[str, ...] | None = None
+
+
 @dataclass
 class AlertInfo:
     """All data gathered for a single alert, passed to notification channels."""

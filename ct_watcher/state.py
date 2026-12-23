@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Set, Any, Tuple
 
 from .attribution import AttributionIndex
-from .models import NoiseDictionary
+from .models import EarlyWarningProfile, NoiseDictionary
 
 
 @dataclass
@@ -30,6 +30,7 @@ class WatcherState:
     noise_dictionary: NoiseDictionary = field(
         default_factory=lambda: NoiseDictionary(frozenset(), ())
     )
+    early_warning_profiles: Dict[str, EarlyWarningProfile] = field(default_factory=dict)
 
     # Stats
     cert_count: int = 0

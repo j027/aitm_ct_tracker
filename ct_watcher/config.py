@@ -122,6 +122,7 @@ KNOWN_IPS_FILE = CONFIG_DIR / "known_ips.txt"
 WATCHED_ORG_IDS_FILE = CONFIG_DIR / "watched_org_ids.txt"
 KNOWN_DOMAINS_FILE = CONFIG_DIR / "known_domains.txt"
 EXPIRED_DOMAINS_FILE = CONFIG_DIR / "expired_domains.txt"
+EARLY_WARNING_PROFILES_FILE = CONFIG_DIR / "early_warning_profiles.json"
 
 # The noise dictionary is part of the source tree, not deployment config.
 NOISE_WORDS_FILE = PROJECT_ROOT / "noise_words.txt"

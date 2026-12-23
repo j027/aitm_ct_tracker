@@ -19,10 +19,11 @@ from .config import (
     MAX_CERT_AGE_SECONDS,
     WATCHED_ORG_IDS_FILE,
     NOISE_WORDS_FILE,
+    EARLY_WARNING_PROFILES_FILE,
     PathInput,
 )
 from .console import log
-from .models import NoiseDictionary
+from .models import EarlyWarningProfile, NoiseDictionary
 from .utils import normalize_serial
 
 DEFAULT_EMAIL_TEMPLATE = """To the Security Team,
@@ -423,3 +424,117 @@ def load_recent_alerted_certificates(
     if serials:
         log(f"[*] Loaded {len(serials)} recent alerted serials from {filepath}")
     return cert_ids, serials
+
+
+def _require_number(profile_name: str, key: str, value: Any, *, integer: bool) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"early warning profile {profile_name!r}: {key} must be a number")
+    if integer:
+        if not isinstance(value, int):
+            raise ValueError(f"early warning profile {profile_name!r}: {key} must be an integer")
+    elif not isinstance(value, (int, float)):
+        raise ValueError(f"early warning profile {profile_name!r}: {key} must be a number")
+    return value
+
+
+def load_early_warning_profiles(
+    filepath: PathInput = EARLY_WARNING_PROFILES_FILE,
+) -> Dict[str, EarlyWarningProfile]:
+    """Load and strictly validate the early-warning profile configuration.
+
+    A missing file disables the feature. Invalid profiles raise ``ValueError``.
+    """
+    if not os.path.exists(filepath):
+        return {}
+
+    with open(filepath, "r") as f:
+        raw = json.load(f)
+
+    if not isinstance(raw, dict):
+        raise ValueError(f"{filepath}: expected a JSON object of profiles")
+
+    required = {
+        "nameservers",
+        "max_age_days",
+        "batch_window_seconds",
+        "min_batch_size",
+    }
+    allowed = required | {"registrars"}
+    profiles: Dict[str, EarlyWarningProfile] = {}
+
+    for name, body in raw.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{filepath}: profile names must be non-empty strings")
+        if not isinstance(body, dict):
+            raise ValueError(f"early warning profile {name!r}: expected an object")
+        unknown = set(body) - allowed
+        if unknown:
+            raise ValueError(
+                f"early warning profile {name!r}: unknown key(s) {', '.join(sorted(unknown))}"
+            )
+        missing = required - set(body)
+        if missing:
+            raise ValueError(
+                f"early warning profile {name!r}: missing key(s) {', '.join(sorted(missing))}"
+            )
+
+        nameservers_raw = body["nameservers"]
+        if not isinstance(nameservers_raw, list) or not nameservers_raw:
+            raise ValueError(
+                f"early warning profile {name!r}: nameservers must be a non-empty list"
+            )
+        nameservers: Set[str] = set()
+        for value in nameservers_raw:
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"early warning profile {name!r}: nameservers must contain strings"
+                )
+            normalized = value.strip().lower().rstrip(".")
+            if normalized in nameservers:
+                raise ValueError(
+                    f"early warning profile {name!r}: duplicate nameserver {normalized!r}"
+                )
+            nameservers.add(normalized)
+
+        max_age_days = _require_number(name, "max_age_days", body["max_age_days"], integer=False)
+        if max_age_days < 0:
+            raise ValueError(f"early warning profile {name!r}: max_age_days must be non-negative")
+
+        window = _require_number(
+            name, "batch_window_seconds", body["batch_window_seconds"], integer=True
+        )
+        if window <= 0:
+            raise ValueError(
+                f"early warning profile {name!r}: batch_window_seconds must be positive"
+            )
+
+        min_batch = _require_number(name, "min_batch_size", body["min_batch_size"], integer=True)
+        if min_batch < 1:
+            raise ValueError(f"early warning profile {name!r}: min_batch_size must be at least 1")
+
+        registrars: Optional[Tuple[str, ...]] = None
+        if "registrars" in body:
+            registrars_raw = body["registrars"]
+            if not isinstance(registrars_raw, list) or not registrars_raw:
+                raise ValueError(
+                    f"early warning profile {name!r}: registrars must be a non-empty list"
+                )
+            normalized_registrars = []
+            for value in registrars_raw:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(
+                        f"early warning profile {name!r}: registrars must contain strings"
+                    )
+                normalized_registrars.append(value.strip().lower())
+            registrars = tuple(normalized_registrars)
+
+        profiles[name] = EarlyWarningProfile(
+            name=name,
+            nameservers=frozenset(nameservers),
+            max_age_days=float(max_age_days),
+            batch_window_seconds=window,
+            min_batch_size=min_batch,
+            registrars=registrars,
+        )
+
+    return profiles

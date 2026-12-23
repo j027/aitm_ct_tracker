@@ -130,6 +130,7 @@ NOISE_WORDS_FILE = PROJECT_ROOT / "noise_words.txt"
 ATTACKER_IPS_FILE = DATA_DIR / "attacker_ips.json"
 ALERTS_CSV_FILE = DATA_DIR / "alerts.csv"
 CDN_CACHE_FILE = DATA_DIR / "cdn_ranges_cache.json"
+EARLY_WARNINGS_CSV_FILE = DATA_DIR / "early_warnings.csv"
 
 
 def ensure_dirs() -> None:

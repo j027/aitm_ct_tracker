@@ -140,20 +140,19 @@ def main() -> None:
 
     print("\n")
 
-    active.sort()
-    expired.sort()
-    available.sort()
-    unknown.sort()
-    reregistered.sort()
-    no_recorded_date.sort()
-
     defanged_expired = [d[1] for d in expired]
     defanged_available = [d[1] for d in available]
     defanged_reregistered = [d[1] for d in reregistered]
-    all_to_move = defanged_expired + defanged_available + defanged_reregistered
+    moved = set(defanged_expired + defanged_available + defanged_reregistered)
+    newly_moved = [defanged for _d, defanged in entries if defanged in moved]
 
     old_expired = [d[1] for d in _read_domains(EXPIRED_DOMAINS_FILE)]
-    combined_expired = sorted(set(old_expired + all_to_move), key=str.lower)
+    combined_expired = list(old_expired)
+    seen_expired = set(old_expired)
+    for domain in newly_moved:
+        if domain not in seen_expired:
+            combined_expired.append(domain)
+            seen_expired.add(domain)
 
     if active:
         print(f"ACTIVE ({len(active)}):")
@@ -191,11 +190,10 @@ def main() -> None:
             print(f"  {orig}")
         print()
 
-    keeps = [d[1] for d in active] + [d[1] for d in unknown] + [d[1] for d in no_recorded_date]
-    keeps.sort(key=str.lower)
+    keeps = [defanged for _d, defanged in entries if defanged not in moved]
 
-    if all_to_move:
-        print(f"→ {len(all_to_move)} domains will be moved to {EXPIRED_DOMAINS_FILE}")
+    if newly_moved:
+        print(f"→ {len(newly_moved)} domains will be moved to {EXPIRED_DOMAINS_FILE}")
         print(f"→ {len(keeps)} domains remain in {KNOWN_DOMAINS_FILE}")
         print(f"→ {len(combined_expired)} total in {EXPIRED_DOMAINS_FILE}")
     else:
@@ -205,7 +203,7 @@ def main() -> None:
         print("\n[*] --dry-run: no files modified.")
         return
 
-    if all_to_move:
+    if newly_moved:
         _write_domains(EXPIRED_DOMAINS_FILE, combined_expired)
         _write_domains(KNOWN_DOMAINS_FILE, keeps)
         print("\n[*] Done. Restart the watcher for changes to take effect.")

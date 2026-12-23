@@ -48,9 +48,13 @@ DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK")
 # Optional secondary webhook for watched organizations
 DISCORD_WEBHOOK_WATCHED = os.environ.get("DISCORD_WEBHOOK_WATCHED")
 
+# Separate destinations for early-warning leads. Never fall back to the normal channels.
+DISCORD_WEBHOOK_EARLY = os.environ.get("DISCORD_WEBHOOK_EARLY")
+
 # Apprise URLs for multi-service notifications (optional — comma-separated)
 APPRISE_URLS = os.environ.get("APPRISE_URLS")
 APPRISE_URLS_WATCHED = os.environ.get("APPRISE_URLS_WATCHED")
+APPRISE_URLS_EARLY = os.environ.get("APPRISE_URLS_EARLY")
 POSSIBLE_ALERTS = _parse_bool_env("POSSIBLE_ALERTS", True)
 
 # Master kill-switch for all email functionality (mailto links, SMTP status, automated emails)

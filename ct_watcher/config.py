@@ -51,6 +51,7 @@ DISCORD_WEBHOOK_WATCHED = os.environ.get("DISCORD_WEBHOOK_WATCHED")
 # Apprise URLs for multi-service notifications (optional — comma-separated)
 APPRISE_URLS = os.environ.get("APPRISE_URLS")
 APPRISE_URLS_WATCHED = os.environ.get("APPRISE_URLS_WATCHED")
+POSSIBLE_ALERTS = _parse_bool_env("POSSIBLE_ALERTS", True)
 
 # Master kill-switch for all email functionality (mailto links, SMTP status, automated emails)
 EMAIL_ENABLED = _parse_bool_env("EMAIL_ENABLED", True)

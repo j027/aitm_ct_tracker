@@ -35,37 +35,6 @@ _LIKELY_COLOR = 0xFF0000
 _POSSIBLE_COLOR = 0xFFA500
 
 
-def _title(level: str) -> str:
-    if level == "LIKELY":
-        return "Likely attacker domain (known IP)"
-    return "Possible attacker domain"
-
-
-def _header(alert: PendingAlert, records) -> str:
-    return "\n".join(
-        [
-            _title(alert.level),
-            f"Profile: {records[0].profile if records else 'unknown'}",
-            f"Batch: {alert.batch_id}",
-        ]
-    )
-
-
-def _record_block(record) -> str:
-    lines = [
-        f"Domain: {defang_domain(record.domain)}",
-        f"  Registered: {record.reg_date or 'registration unknown'}",
-        f"  Registrar: {record.registrar or 'registration unknown'}",
-        f"  Nameservers: {', '.join(record.nameservers_list) or 'none'}",
-        f"  Resolved IPs: {', '.join(record.all_ips) or 'none'}",
-        f"  Certificate time: {record.cert_not_before or 'unknown'}",
-        f"  SHA-256: {record.sha256 or 'unknown'}",
-    ]
-    if record.matched_ips:
-        lines.append(f"  Matches known attacker IP: {', '.join(record.matched_ips)}")
-    return "\n".join(lines)
-
-
 def _cap_text(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
@@ -154,6 +123,76 @@ def _level_presentation(level: str) -> tuple[str, str, int]:
             _POSSIBLE_COLOR,
         )
     raise ValueError(f"Unknown early-warning alert level: {level!r}")
+
+
+def _title(level: str) -> str:
+    return _level_presentation(level)[0]
+
+
+def _format_markdown_time(value: str) -> str:
+    raw = value.strip()
+    if not raw:
+        return "Unknown"
+    parsed = parse_registration_time(raw)
+    if parsed is None:
+        return raw
+    if parsed.has_time:
+        return parsed.dt.strftime("%Y-%m-%d %H:%M UTC")
+    return parsed.dt.strftime("%Y-%m-%d")
+
+
+def _inline_code_list(items: list[str]) -> str:
+    return ", ".join(f"`{item}`" for item in items)
+
+
+def _build_markdown_record(record: EarlyWarningRecord) -> str:
+    icon = "🚨" if record.matched_ips else "🌐"
+    lines = [
+        f"### {icon} {defang_domain(record.domain)}",
+        "",
+        f"**Registrar:** {record.registrar or 'Unknown'}",
+        f"**Registered:** {_format_markdown_time(record.reg_date)}",
+        f"**Certificate issued:** {_format_markdown_time(record.cert_not_before)}",
+    ]
+    if record.matched_ips:
+        lines.extend(
+            [
+                "",
+                f"**🧨 Known attacker IP match:** {_inline_code_list(record.matched_ips)}",
+            ]
+        )
+
+    lines.append("")
+    if record.nameservers_list:
+        lines.extend(["**Nameservers:**", "```", *record.nameservers_list, "```"])
+    else:
+        lines.append("**Nameservers:** None")
+
+    lines.append("")
+    if record.all_ips:
+        lines.append(f"**Resolved IPs:** {_inline_code_list(record.all_ips)}")
+    else:
+        lines.append("**Resolved IPs:** None")
+
+    lines.append("")
+    if record.sha256:
+        lines.extend(["**Certificate SHA-256:**", "```", record.sha256, "```"])
+    else:
+        lines.append("**Certificate SHA-256:** Unknown")
+    return "\n".join(lines)
+
+
+def build_early_warning_message(alert: PendingAlert) -> str:
+    """Render one batch for Apprise as Markdown."""
+    records = sorted(alert.records, key=lambda record: record.domain)
+    if not records:
+        raise ValueError("Cannot build early-warning message without records")
+    profile = records[0].profile or "Unknown"
+    batch_id = alert.batch_id or "Unknown"
+    header = f"**Profile:** `{profile}` · **Batch:** `{batch_id}` · **Domains:** {len(records)}"
+    blocks = [header]
+    blocks.extend(_build_markdown_record(record) for record in records)
+    return "\n\n---\n\n".join(blocks)
 
 
 def _build_batch_header_embed(
@@ -308,14 +347,6 @@ def build_early_warning_discord_payloads(alert: PendingAlert) -> list[dict[str, 
     return payloads
 
 
-def build_early_warning_message(alert: PendingAlert) -> str:
-    """Render one batch for Apprise as plain text."""
-    records = sorted(alert.records, key=lambda record: record.domain)
-    blocks = [_header(alert, records)]
-    blocks.extend(_record_block(record) for record in records)
-    return "\n\n".join(blocks)
-
-
 def send_early_discord(payload: dict[str, Any], webhook_url: str) -> bool:
     try:
         response = requests.post(webhook_url, json=payload, timeout=10)
@@ -335,7 +366,13 @@ def send_early_apprise(message: str, title: str, urls: list[str]) -> bool:
     for url in urls:
         apobj.add(url)
     try:
-        return bool(apobj.notify(title=title, body=message, body_format=apprise.NotifyFormat.TEXT))
+        return bool(
+            apobj.notify(
+                title=title,
+                body=message,
+                body_format=apprise.NotifyFormat.MARKDOWN,
+            )
+        )
     except Exception as e:
         log(f"[!] Early-warning Apprise notification failed: {e}")
         return False

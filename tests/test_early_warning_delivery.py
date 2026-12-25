@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import apprise
+import pytest
 import requests
 
 from ct_watcher import config
@@ -13,6 +15,7 @@ from ct_watcher.early_warning import (
 from ct_watcher.early_warning_delivery import (
     build_early_warning_message,
     dispatch_early_warning,
+    send_early_apprise,
     send_early_discord,
 )
 from ct_watcher.early_warning_notifier import ALERT_WAIT_SECONDS, EarlyWarningNotifier
@@ -23,42 +26,95 @@ NOW = datetime(2026, 9, 20, 21, 0, tzinfo=timezone.utc)
 NS = ["ns1.example.net", "ns2.example.net"]
 
 
-def record(domain, *, matched_ips=None):
-    return EarlyWarningRecord(
-        alert_timestamp=NOW.isoformat(),
-        level="LIKELY" if matched_ips else "POSSIBLE",
-        domain=domain,
-        reg_date=NOW.isoformat(),
-        registrar="Example Registrar",
-        nameservers_list=NS,
-        all_ips=["192.0.2.10", "192.0.2.11"],
-        matched_ips=matched_ips or [],
-        cert_not_before=NOW.isoformat(),
-        issuer="Test CA",
-        serial_number="01",
-        sha256="a" * 64,
-        profile="test-profile",
-        batch_id="batch-1",
-    )
+def record(domain, **overrides):
+    values = {
+        "alert_timestamp": NOW.isoformat(),
+        "level": "LIKELY" if overrides.get("matched_ips") else "POSSIBLE",
+        "domain": domain,
+        "reg_date": NOW.isoformat(),
+        "registrar": "Example Registrar",
+        "nameservers_list": NS,
+        "all_ips": ["192.0.2.10", "192.0.2.11"],
+        "matched_ips": [],
+        "cert_not_before": NOW.isoformat(),
+        "issuer": "Test CA",
+        "serial_number": "01",
+        "sha256": "a" * 64,
+        "profile": "test-profile",
+        "batch_id": "batch-1",
+    }
+    values.update(overrides)
+    return EarlyWarningRecord(**values)
 
 
-def test_message_contains_required_fields_and_marks_known_ip():
+def test_markdown_message_contains_required_fields_and_marks_known_ip():
     alert = PendingAlert(
         "batch-1",
         "LIKELY",
         [
-            record("example.com", matched_ips=["192.0.2.10"]),
             record("example.net"),
+            record("example.com", matched_ips=["192.0.2.10"]),
         ],
     )
+
     message = build_early_warning_message(alert)
-    assert "Likely attacker domain (known IP)" in message
-    assert "example[.]com" in message
+
     assert "Other domains in batch" not in message
-    assert "Matches known attacker IP: 192.0.2.10" in message
-    assert "Example Registrar" in message
-    assert "ns1.example.net, ns2.example.net" in message
-    assert "a" * 64 in message
+    sections = message.split("\n\n---\n\n")
+    assert len(sections) == 3
+    assert sections[0] == ("**Profile:** `test-profile` · **Batch:** `batch-1` · **Domains:** 2")
+
+    matched = sections[1]
+    assert matched.startswith("### 🚨 example[.]com\n\n")
+    assert "**Registrar:** Example Registrar" in matched
+    assert "**Registered:** 2026-09-20 21:00 UTC" in matched
+    assert "**Certificate issued:** 2026-09-20 21:00 UTC" in matched
+    assert "**🧨 Known attacker IP match:** `192.0.2.10`" in matched
+    assert "**Nameservers:**\n```\nns1.example.net\nns2.example.net\n```" in matched
+    assert "**Resolved IPs:** `192.0.2.10`, `192.0.2.11`" in matched
+    assert f"**Certificate SHA-256:**\n```\n{'a' * 64}\n```" in matched
+
+    unmatched = sections[2]
+    assert unmatched.startswith("### 🌐 example[.]net\n\n")
+    assert "Known attacker IP match" not in unmatched
+
+
+def test_markdown_uses_readable_dates_and_unknown_fallbacks():
+    alert = PendingAlert(
+        "batch-1",
+        "POSSIBLE",
+        [
+            record(
+                "blank.example",
+                reg_date="",
+                cert_not_before="",
+                registrar="",
+                nameservers_list=[],
+                all_ips=[],
+                sha256="",
+            ),
+            record("date-only.example", reg_date="2026-09-18"),
+            record("raw-date.example", cert_not_before="not-a-date"),
+        ],
+    )
+
+    sections = build_early_warning_message(alert).split("\n\n---\n\n")
+
+    blank = sections[1]
+    assert "**Registrar:** Unknown" in blank
+    assert "**Registered:** Unknown" in blank
+    assert "**Certificate issued:** Unknown" in blank
+    assert "**Nameservers:** None" in blank
+    assert "**Resolved IPs:** None" in blank
+    assert "**Certificate SHA-256:** Unknown" in blank
+    assert "Known attacker IP match" not in blank
+    assert "**Registered:** 2026-09-18" in sections[2]
+    assert "**Certificate issued:** not-a-date" in sections[3]
+
+
+def test_empty_markdown_message_fails_fast():
+    with pytest.raises(ValueError, match="without records"):
+        build_early_warning_message(PendingAlert("batch-1", "POSSIBLE", []))
 
 
 def test_early_destinations_have_no_fallback(monkeypatch):
@@ -119,7 +175,7 @@ def test_ten_domains_are_paged_into_embed_payloads(monkeypatch):
         assert fields["Certificate SHA-256"] == f"```\n{'a' * 64}\n```"
 
 
-def test_dispatch_sends_embeds_to_discord_and_keeps_apprise_text(monkeypatch):
+def test_dispatch_sends_embeds_to_discord_and_markdown_to_apprise(monkeypatch):
     alert = PendingAlert("batch-1", "POSSIBLE", [record("example.com")])
     discord_calls = []
     apprise_calls = []
@@ -146,10 +202,34 @@ def test_dispatch_sends_embeds_to_discord_and_keeps_apprise_text(monkeypatch):
 
     assert len(apprise_calls) == 1
     message, title, urls = apprise_calls[0]
-    assert title == "Possible attacker domain"
+    assert title == "⚠️ Possible attacker domain"
     assert urls == ["tgram://one", "json://two"]
-    assert "Domain: example[.]com" in message
+    assert "**Profile:** `test-profile` · **Batch:** `batch-1` · **Domains:** 1" in message
+    assert "### 🌐 example[.]com" in message
+    assert "**Registrar:** Example Registrar" in message
+    assert "**Resolved IPs:** `192.0.2.10`, `192.0.2.11`" in message
     assert "Matches known attacker IP" not in message
+
+
+def test_dispatch_uses_likely_title_for_apprise(monkeypatch):
+    alert = PendingAlert(
+        "batch-1",
+        "LIKELY",
+        [record("example.com", matched_ips=["192.0.2.10"])],
+    )
+    calls = []
+    monkeypatch.setattr(
+        "ct_watcher.early_warning_delivery.send_early_apprise",
+        lambda message, title, urls: calls.append((message, title, urls)) or True,
+    )
+
+    assert dispatch_early_warning(alert, discord_url="", apprise_urls="tgram://one")
+
+    assert len(calls) == 1
+    message, title, urls = calls[0]
+    assert title == "🚨 Likely attacker domain (known IP)"
+    assert urls == ["tgram://one"]
+    assert message == build_early_warning_message(alert)
 
 
 def test_failed_discord_send_is_not_counted(monkeypatch):
@@ -223,6 +303,52 @@ def test_send_early_discord_handles_request_failures(monkeypatch):
     monkeypatch.setattr("ct_watcher.early_warning_delivery.requests.post", post)
 
     assert send_early_discord({"embeds": []}, "https://example.test/hook") is False
+
+
+def test_send_early_apprise_uses_markdown(monkeypatch):
+    calls = []
+
+    class FakeApprise:
+        def __init__(self):
+            self.urls = []
+
+        def add(self, url):
+            self.urls.append(url)
+
+        def notify(self, **kwargs):
+            calls.append((list(self.urls), kwargs))
+            return True
+
+    monkeypatch.setattr("apprise.Apprise", FakeApprise)
+
+    assert send_early_apprise(
+        "**Markdown body**",
+        "⚠️ Possible attacker domain",
+        ["tgram://one", "json://two"],
+    )
+    assert calls == [
+        (
+            ["tgram://one", "json://two"],
+            {
+                "title": "⚠️ Possible attacker domain",
+                "body": "**Markdown body**",
+                "body_format": apprise.NotifyFormat.MARKDOWN,
+            },
+        )
+    ]
+
+
+def test_send_early_apprise_failure_returns_false(monkeypatch):
+    class FailingApprise:
+        def add(self, url):
+            pass
+
+        def notify(self, **kwargs):
+            raise RuntimeError("destination failed")
+
+    monkeypatch.setattr("apprise.Apprise", FailingApprise)
+
+    assert send_early_apprise("body", "title", ["tgram://one"]) is False
 
 
 def test_notifier_waits_five_minutes_and_merges_same_batch():

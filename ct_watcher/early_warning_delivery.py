@@ -13,7 +13,6 @@ from .registration_history import parse_registration_time
 from .utils import defang_domain
 
 _UNSET = object()
-DISCORD_MESSAGE_LIMIT = 2000
 
 DISCORD_MAX_EMBEDS_PER_MESSAGE = 10
 DISCORD_MAX_EMBED_CHARS_PER_MESSAGE = 6000
@@ -310,37 +309,16 @@ def build_early_warning_discord_payloads(alert: PendingAlert) -> list[dict[str, 
 
 
 def build_early_warning_message(alert: PendingAlert) -> str:
-    """Render one batch for Discord/Apprise as plain text."""
+    """Render one batch for Apprise as plain text."""
     records = sorted(alert.records, key=lambda record: record.domain)
     blocks = [_header(alert, records)]
     blocks.extend(_record_block(record) for record in records)
     return "\n\n".join(blocks)
 
 
-def build_early_warning_chunks(
-    alert: PendingAlert, limit: int = DISCORD_MESSAGE_LIMIT
-) -> list[str]:
-    """Split a batch into messages without splitting a domain block."""
-    records = sorted(alert.records, key=lambda record: record.domain)
-    blocks = [_header(alert, records)]
-    blocks.extend(_record_block(record) for record in records)
-    chunks: list[str] = []
-    current = ""
-    for block in blocks:
-        candidate = f"{current}\n\n{block}" if current else block
-        if current and len(candidate) > limit:
-            chunks.append(current)
-            current = block
-        else:
-            current = candidate
-    if current:
-        chunks.append(current)
-    return chunks
-
-
-def send_early_discord(message: str, webhook_url: str) -> bool:
+def send_early_discord(payload: dict[str, Any], webhook_url: str) -> bool:
     try:
-        response = requests.post(webhook_url, json={"content": message}, timeout=10)
+        response = requests.post(webhook_url, json=payload, timeout=10)
         if response.status_code >= 300:
             log(f"[!] Early-warning Discord webhook error {response.status_code}: {response.text}")
             return False
@@ -382,8 +360,8 @@ def dispatch_early_warning(
 
     sent = True
     if discord:
-        for chunk in build_early_warning_chunks(alert):
-            if not send_early_discord(chunk, discord):
+        for payload in build_early_warning_discord_payloads(alert):
+            if not send_early_discord(payload, discord):
                 sent = False
     if urls:
         if not send_early_apprise(build_early_warning_message(alert), _title(alert.level), urls):

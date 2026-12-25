@@ -1,4 +1,7 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import requests
 
 from ct_watcher import config
 from ct_watcher.early_warning import (
@@ -10,6 +13,7 @@ from ct_watcher.early_warning import (
 from ct_watcher.early_warning_delivery import (
     build_early_warning_message,
     dispatch_early_warning,
+    send_early_discord,
 )
 from ct_watcher.early_warning_notifier import ALERT_WAIT_SECONDS, EarlyWarningNotifier
 from ct_watcher.models import EarlyWarningProfile
@@ -82,36 +86,77 @@ def test_early_destinations_have_no_fallback(monkeypatch):
     assert calls == ["discord", "apprise"]
 
 
-def test_ten_domains_split_into_whole_domain_messages(monkeypatch):
+def test_ten_domains_are_paged_into_embed_payloads(monkeypatch):
     alert = PendingAlert(
         "batch-1",
         "POSSIBLE",
         [record(f"site{i}.example.com") for i in range(10)],
     )
-    messages = []
+    payloads = []
     monkeypatch.setattr(
         "ct_watcher.early_warning_delivery.send_early_discord",
-        lambda message, url: messages.append(message) or True,
+        lambda payload, url: payloads.append((payload, url)) or True,
     )
 
     assert dispatch_early_warning(alert, discord_url="https://example.test/hook", apprise_urls="")
 
-    assert len(messages) > 1
-    assert all(len(message) <= 2000 for message in messages)
-    combined = "\n".join(messages)
-    assert "Other domains in batch" not in combined
-    for i in range(10):
-        domain_line = f"Domain: site{i}[.]example[.]com"
-        assert combined.count(domain_line) == 1
-        owner = next(message for message in messages if domain_line in message)
-        assert f"SHA-256: {'a' * 64}" in owner
+    assert len(payloads) == 2
+    assert all(url == "https://example.test/hook" for _, url in payloads)
+    assert all(set(payload) == {"embeds"} for payload, _ in payloads)
+    assert len(payloads[0][0]["embeds"]) == 10
+    assert len(payloads[1][0]["embeds"]) == 2
+    assert all(
+        payload["embeds"][0]["footer"]["text"] == f"Early warning • Page {page_number} of 2"
+        for page_number, (payload, _) in enumerate(payloads, 1)
+    )
+
+    domain_embeds = [embed for payload, _ in payloads for embed in payload["embeds"][1:]]
+    assert [embed["title"] for embed in domain_embeds] == [
+        f"🌐 site{i}[.]example[.]com" for i in range(10)
+    ]
+    for embed in domain_embeds:
+        fields = {field["name"]: field["value"] for field in embed["fields"]}
+        assert fields["Certificate SHA-256"] == f"```\n{'a' * 64}\n```"
+
+
+def test_dispatch_sends_embeds_to_discord_and_keeps_apprise_text(monkeypatch):
+    alert = PendingAlert("batch-1", "POSSIBLE", [record("example.com")])
+    discord_calls = []
+    apprise_calls = []
+    monkeypatch.setattr(
+        "ct_watcher.early_warning_delivery.send_early_discord",
+        lambda payload, url: discord_calls.append((payload, url)) or True,
+    )
+    monkeypatch.setattr(
+        "ct_watcher.early_warning_delivery.send_early_apprise",
+        lambda message, title, urls: apprise_calls.append((message, title, urls)) or True,
+    )
+
+    assert dispatch_early_warning(
+        alert,
+        discord_url="https://example.test/hook",
+        apprise_urls="tgram://one, json://two",
+    )
+
+    assert len(discord_calls) == 1
+    payload, discord_url = discord_calls[0]
+    assert discord_url == "https://example.test/hook"
+    assert set(payload) == {"embeds"}
+    assert payload["embeds"][0]["title"] == "⚠️ Possible attacker domain"
+
+    assert len(apprise_calls) == 1
+    message, title, urls = apprise_calls[0]
+    assert title == "Possible attacker domain"
+    assert urls == ["tgram://one", "json://two"]
+    assert "Domain: example[.]com" in message
+    assert "Matches known attacker IP" not in message
 
 
 def test_failed_discord_send_is_not_counted(monkeypatch):
     alert = PendingAlert("batch-1", "POSSIBLE", [record("example.com")])
     monkeypatch.setattr(
         "ct_watcher.early_warning_delivery.send_early_discord",
-        lambda message, url: False,
+        lambda payload, url: False,
     )
     assert not dispatch_early_warning(
         alert, discord_url="https://example.test/hook", apprise_urls=""
@@ -127,6 +172,57 @@ def test_failed_discord_send_is_not_counted(monkeypatch):
     notifier.handle(alert)
     scheduled[0]()
     assert sent == []
+
+
+def test_dispatch_fails_when_any_embed_page_fails(monkeypatch):
+    alert = PendingAlert(
+        "batch-1",
+        "POSSIBLE",
+        [record(f"site{i}.example.com") for i in range(10)],
+    )
+    results = iter([True, False])
+    payloads = []
+    monkeypatch.setattr(
+        "ct_watcher.early_warning_delivery.send_early_discord",
+        lambda payload, url: payloads.append(payload) or next(results),
+    )
+
+    assert not dispatch_early_warning(
+        alert, discord_url="https://example.test/hook", apprise_urls=""
+    )
+    assert len(payloads) == 2
+
+
+def test_send_early_discord_posts_embed_payload(monkeypatch):
+    calls = []
+    payload = {"embeds": [{"title": "Test alert"}]}
+
+    def post(url, *, json, timeout):
+        calls.append((url, json, timeout))
+        return SimpleNamespace(status_code=204, text="")
+
+    monkeypatch.setattr("ct_watcher.early_warning_delivery.requests.post", post)
+
+    assert send_early_discord(payload, "https://example.test/hook") is True
+    assert calls == [("https://example.test/hook", payload, 10)]
+
+
+def test_send_early_discord_rejects_http_errors(monkeypatch):
+    monkeypatch.setattr(
+        "ct_watcher.early_warning_delivery.requests.post",
+        lambda *args, **kwargs: SimpleNamespace(status_code=400, text="invalid embed"),
+    )
+
+    assert send_early_discord({"embeds": []}, "https://example.test/hook") is False
+
+
+def test_send_early_discord_handles_request_failures(monkeypatch):
+    def post(*args, **kwargs):
+        raise requests.exceptions.Timeout("slow webhook")
+
+    monkeypatch.setattr("ct_watcher.early_warning_delivery.requests.post", post)
+
+    assert send_early_discord({"embeds": []}, "https://example.test/hook") is False
 
 
 def test_notifier_waits_five_minutes_and_merges_same_batch():

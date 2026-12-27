@@ -80,6 +80,50 @@ class TestCanonicalDuoAttribution:
         assert result.watch_key == "cc33dd44"
         assert result.observed_id == observed_id
 
+    @pytest.mark.parametrize("observed_id", ["a1b2d3c4", "ax2c34"])
+    def test_distance_three_variants_are_high_confidence(self, observed_id):
+        mapping = {
+            "ab12cd34": {
+                "name": "Example Synthetic University",
+                "email": "security@synthetic.example.test",
+            }
+        }
+
+        result = resolve_canonical_duo_id([observed_id], mapping, EMPTY_NOISE)
+
+        assert result is not None
+        assert result.confidence == "high"
+        assert result.method == "fuzzy_duo_id"
+        assert result.target_info["name"] == "Example Synthetic University"
+        assert result.watch_key == "ab12cd34"
+        assert result.observed_id == observed_id
+        assert "edit distance 3" in result.evidence[0]
+
+    @pytest.mark.parametrize("observed_id", ["ab16c43", "ca1cd346"])
+    def test_variants_outside_canonical_thresholds_are_rejected(self, observed_id):
+        mapping = {
+            "ab12cd34": {
+                "name": "Example Synthetic University",
+                "email": "security@synthetic.example.test",
+            }
+        }
+
+        assert resolve_canonical_duo_id([observed_id], mapping, EMPTY_NOISE) is None
+
+    def test_distance_three_near_tie_is_ambiguous(self):
+        mapping = {
+            "ab12cd34": {
+                "name": "Example Synthetic University",
+                "email": "security@synthetic.example.test",
+            },
+            "ab12ce34": {
+                "name": "Example Synthetic College",
+                "email": "security@synthetic-college.example.test",
+            },
+        }
+
+        assert resolve_canonical_duo_id(["ax2c34"], mapping, EMPTY_NOISE) is None
+
     def test_observed_id_is_normalized(self):
         result = resolve_canonical_duo_id([" AABB22 "], _target_mapping(), EMPTY_NOISE)
 

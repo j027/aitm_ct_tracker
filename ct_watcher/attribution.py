@@ -17,6 +17,8 @@ MIN_OBSERVED_ID_LENGTH = 6
 MAX_EDIT_DISTANCE = 2
 MAX_LENGTH_DIFFERENCE = 2
 MIN_LCS_RATIO = 0.75
+MAX_CANONICAL_EDIT_DISTANCE = 3
+MIN_CANONICAL_LCS_RATIO = 0.70
 MIN_DISTANCE_MARGIN = 2
 
 
@@ -149,7 +151,13 @@ def _canonical_candidates(
         candidates = []
         for raw_canonical_id, target_info in target_mapping.items():
             canonical_id = raw_canonical_id.strip().lower()
-            candidate = _candidate(observed_id, canonical_id, target_info)
+            candidate = _candidate(
+                observed_id,
+                canonical_id,
+                target_info,
+                max_distance=MAX_CANONICAL_EDIT_DISTANCE,
+                min_similarity=MIN_CANONICAL_LCS_RATIO,
+            )
             if candidate is not None:
                 candidates.append(candidate)
         if candidates:

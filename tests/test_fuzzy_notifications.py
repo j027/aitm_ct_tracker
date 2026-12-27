@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from ct_watcher.apprise import build_apprise_alert
 from ct_watcher.discord import build_embed
-from ct_watcher.models import AlertInfo, FuzzyAttribution
+from ct_watcher.models import CAMPAIGN_SUBDOMAIN_METHOD, AlertInfo, FuzzyAttribution
 
 COASTAL = {
     "name": "Example Coastal University",
@@ -58,6 +58,34 @@ def test_high_confidence_fuzzy_fields_include_method_and_evidence():
     assert "**Fuzzy Attribution:**" in text
     assert "High confidence" in text
     assert "`aa11bb22`" in text
+
+
+def test_campaign_subdomain_attribution_has_distinct_label_and_verification_warning():
+    attribution = FuzzyAttribution(
+        target_info=COASTAL,
+        confidence="high",
+        method=CAMPAIGN_SUBDOMAIN_METHOD,
+        evidence=[
+            "Campaign subdomain `campaign.example.test` has a single strong prior attribution"
+            " to Example Coastal University."
+        ],
+        watch_key="aa11bb22",
+    )
+    alert = _alert("high")
+    alert.fuzzy_attribution = attribution
+
+    embed = build_embed(alert)
+    field = next(
+        field for field in embed["fields"] if field["name"] == "🧭 Campaign Subdomain Attribution"
+    )
+    assert "campaign_subdomain_inferred" in field["value"]
+    assert "`campaign.example.test`" in field["value"]
+    assert "Please verify this attribution" in field["value"]
+
+    text = build_apprise_alert(alert)
+    assert "**Campaign Subdomain Attribution:**" in text
+    assert "`campaign.example.test`" in text
+    assert "Please verify this attribution" in text
 
 
 def test_medium_possible_target_mentions_no_email_only_when_smtp_is_configured():

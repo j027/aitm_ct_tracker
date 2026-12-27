@@ -10,8 +10,14 @@ from dataclasses import dataclass
 from typing import DefaultDict, Dict, FrozenSet, List, Set, Tuple
 
 from .config import ALERTS_CSV_FILE, PathInput
-from .models import FuzzyAttribution, NoiseDictionary
-from .utils import is_common_word_id, is_date_like_id, is_ignored_api_id
+from .models import CAMPAIGN_SUBDOMAIN_METHOD, FuzzyAttribution, NoiseDictionary
+from .utils import (
+    get_base_domain,
+    is_common_word_id,
+    is_date_like_id,
+    is_ignored_api_id,
+    match_keyword_targets,
+)
 
 MIN_OBSERVED_ID_LENGTH = 6
 MAX_EDIT_DISTANCE = 2
@@ -20,6 +26,31 @@ MIN_LCS_RATIO = 0.75
 MAX_CANONICAL_EDIT_DISTANCE = 3
 MIN_CANONICAL_LCS_RATIO = 0.70
 MIN_DISTANCE_MARGIN = 2
+
+
+def extract_campaign_subdomain(host: str) -> str | None:
+    """Return the immediate campaign subdomain for a hostname, if valid.
+
+    The campaign subdomain must be a strict subdomain of the registrable base
+    domain, and the hostname must be a strict subdomain of the campaign
+    subdomain. For example, ``app.campaign.example.com`` returns
+    ``campaign.example.com``, while ``host.example.com`` and
+    ``example.com`` return None.
+    """
+    normalized = host.strip().lower().rstrip(".")
+    if normalized.startswith("*."):
+        normalized = normalized[2:]
+    if not normalized or "." not in normalized:
+        return None
+
+    base = get_base_domain(normalized)
+    if not base or normalized == base or not normalized.endswith("." + base):
+        return None
+
+    campaign_subdomain = normalized.split(".", 1)[1]
+    if campaign_subdomain == base or not campaign_subdomain.endswith("." + base):
+        return None
+    return campaign_subdomain
 
 
 def damerau_levenshtein(a: str, b: str) -> int:
@@ -279,6 +310,13 @@ class AttributionIndex:
             lambda: defaultdict(set)
         )
         self._curated_label_targets: DefaultDict[str, Set[str]] = defaultdict(set)
+        self._campaign_subdomain_targets: DefaultDict[str, Dict[str, Dict[str, str]]] = defaultdict(
+            dict
+        )
+        self._campaign_subdomain_strong: DefaultDict[str, Set[str]] = defaultdict(set)
+        self._campaign_subdomain_evidence: DefaultDict[str, DefaultDict[str, Set[str]]] = (
+            defaultdict(lambda: defaultdict(set))
+        )
 
     def add_curated_label(self, label: str, target_info: Dict[str, str]) -> None:
         """Register a target-specific label explicitly curated in targets.json."""
@@ -321,6 +359,59 @@ class AttributionIndex:
                 self._alias_targets[alias].add(identity)
             for label in labels:
                 self._label_support[label][identity].add(alert_key)
+
+    def record_snapshot_attribution(
+        self,
+        api_ids: List[str],
+        all_domains: List[str],
+        target_mapping: Dict[str, Dict[str, str]],
+        keyword_targets: Dict[str, Dict],
+        noise_dictionary: NoiseDictionary,
+    ) -> None:
+        """Derive campaign-subdomain evidence from one raw alert snapshot."""
+        zones = sorted(
+            {
+                zone
+                for domain in all_domains
+                if (zone := extract_campaign_subdomain(domain)) is not None
+            }
+        )
+        if not zones:
+            return
+
+        strong_targets = _derive_snapshot_strong_targets(api_ids, target_mapping, noise_dictionary)
+        other_targets = _derive_snapshot_keyword_targets(all_domains, keyword_targets)
+        if not strong_targets and not other_targets:
+            return
+
+        with self._lock:
+            for zone in zones:
+                for target_info, evidence in strong_targets:
+                    identity = _target_identity(target_info)
+                    self._campaign_subdomain_targets[zone][identity] = target_info
+                    self._campaign_subdomain_strong[zone].add(identity)
+                    if evidence:
+                        self._campaign_subdomain_evidence[zone][identity].update(evidence)
+                for target_info in other_targets:
+                    identity = _target_identity(target_info)
+                    self._campaign_subdomain_targets[zone].setdefault(identity, target_info)
+
+    def eligible_campaign_subdomain_target(
+        self, campaign_subdomain: str
+    ) -> Tuple[Dict[str, str], str, List[str]] | None:
+        """Return the sole strongly-attributed target for a campaign subdomain."""
+        normalized = campaign_subdomain.strip().lower()
+        with self._lock:
+            targets = self._campaign_subdomain_targets.get(normalized)
+            if not targets or len(targets) != 1:
+                return None
+            identity, target_info = next(iter(targets.items()))
+            if identity not in self._campaign_subdomain_strong.get(normalized, set()):
+                return None
+            evidence = sorted(
+                self._campaign_subdomain_evidence.get(normalized, {}).get(identity, set())
+            )
+            return dict(target_info), identity, evidence
 
     def alias_items(self) -> List[Tuple[str, FrozenSet[str]]]:
         """Return a stable snapshot of observed aliases and their target identities."""
@@ -377,6 +468,64 @@ class AttributionIndex:
             return dict(self._targets[identity])
 
 
+def _snapshot_target_info(target_info: Dict[str, str]) -> Dict[str, str]:
+    return {"name": target_info["name"], "email": target_info.get("email", "")}
+
+
+def _derive_snapshot_strong_targets(
+    api_ids: List[str],
+    target_mapping: Dict[str, Dict[str, str]],
+    noise_dictionary: NoiseDictionary,
+) -> List[Tuple[Dict[str, str], List[str]]]:
+    strong: Dict[str, Tuple[Dict[str, str], Set[str]]] = {}
+    unresolved_ids = []
+    for raw_id in api_ids:
+        api_id = raw_id.strip().lower()
+        if not api_id:
+            continue
+        if api_id in target_mapping:
+            target_info = _snapshot_target_info(target_mapping[api_id])
+            identity = _target_identity(target_info)
+            entry = strong.setdefault(identity, (target_info, set()))
+            entry[1].add(f"Duo ID `{api_id}` matches a configured target.")
+        else:
+            unresolved_ids.append(api_id)
+
+    for api_id in unresolved_ids:
+        result = resolve_canonical_duo_id([api_id], target_mapping, noise_dictionary)
+        if result is None:
+            continue
+        target_info = _snapshot_target_info(result.target_info)
+        identity = _target_identity(target_info)
+        entry = strong.setdefault(identity, (target_info, set()))
+        entry[1].update(result.evidence)
+
+    return [(target_info, sorted(evidence)) for target_info, evidence in strong.values()]
+
+
+def _derive_snapshot_keyword_targets(
+    all_domains: List[str],
+    keyword_targets: Dict[str, Dict],
+) -> List[Dict[str, str]]:
+    if not all_domains or not keyword_targets:
+        return []
+
+    matches = match_keyword_targets(all_domains, keyword_targets)
+    results = []
+    seen = set()
+    for keyword_id in matches:
+        target_info = keyword_targets.get(keyword_id)
+        if not target_info:
+            continue
+        info = _snapshot_target_info(target_info)
+        identity = _target_identity(info)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        results.append(info)
+    return results
+
+
 def build_attribution_index(
     target_mapping: Dict[str, Dict[str, str]],
     keyword_targets: Dict[str, Dict],
@@ -399,12 +548,6 @@ def build_attribution_index(
     with open(csv_path, "r", newline="") as f:
         reader = csv.DictReader(f, restval="")
         for row in reader:
-            target_name = (row.get("target_name") or "").strip()
-            target_email = (row.get("target_email") or "").strip()
-            if not target_name or not target_email:
-                continue
-
-            target_info = {"name": target_name, "email": target_email}
             api_ids = _csv_values(row.get("api_ids"))
             if not api_ids:
                 api_ids = _csv_values(row.get("api_id"))
@@ -413,6 +556,20 @@ def build_attribution_index(
             if not all_domains and row.get("domain"):
                 all_domains = [row["domain"]]
 
+            index.record_snapshot_attribution(
+                api_ids=api_ids,
+                all_domains=all_domains,
+                target_mapping=target_mapping,
+                keyword_targets=keyword_targets,
+                noise_dictionary=noise_dictionary,
+            )
+
+            target_name = (row.get("target_name") or "").strip()
+            target_email = (row.get("target_email") or "").strip()
+            if not target_name or not target_email:
+                continue
+
+            target_info = {"name": target_name, "email": target_email}
             alert_key = (
                 (row.get("serial_number") or "").strip()
                 or (row.get("sha256") or "").strip()
@@ -614,4 +771,48 @@ def resolve_fuzzy_attribution(
             observed_id=primary.observed_id,
         )
 
-    return None
+    campaign_subdomains = sorted(
+        {
+            campaign_subdomain
+            for domain in all_domains
+            if (campaign_subdomain := extract_campaign_subdomain(domain)) is not None
+        }
+    )
+    if not campaign_subdomains:
+        return None
+
+    resolved_target: Tuple[Dict[str, str], str] | None = None
+    evidence = []
+    for campaign_subdomain in campaign_subdomains:
+        match = attribution_index.eligible_campaign_subdomain_target(campaign_subdomain)
+        if match is None:
+            return None
+        target_info, identity, supporting_evidence = match
+        if resolved_target is None:
+            resolved_target = (target_info, identity)
+        elif resolved_target[1] != identity:
+            return None
+        evidence.append(
+            f"Campaign subdomain `{campaign_subdomain}` has a single strong prior attribution"
+            f" to {target_info['name']}."
+        )
+        for item in supporting_evidence:
+            if item not in evidence:
+                evidence.append(item)
+
+    target_info, identity = resolved_target
+    if _has_strong_label_conflict(label_candidates, identity):
+        return None
+    if not label_ambiguous:
+        for item in _label_evidence_for(label_winners, identity):
+            if item not in evidence:
+                evidence.append(item)
+
+    return FuzzyAttribution(
+        target_info=target_info,
+        confidence="high",
+        method=CAMPAIGN_SUBDOMAIN_METHOD,
+        evidence=evidence,
+        watch_key=_watch_key_for_identity(identity, target_mapping),
+        observed_id=None,
+    )

@@ -12,6 +12,7 @@ from .config import (
     NOISE_WORDS_FILE,
     EARLY_WARNING_PROFILES_FILE,
 )
+from .attribution import build_attribution_index
 from .state import state
 from .loaders import (
     load_known_attacker_domains,
@@ -66,5 +67,13 @@ async def start_file_watcher() -> None:
                 else:
                     result = await asyncio.to_thread(loader)
                     setattr(state, attr, result)
+
+                if is_dual or filepath == NOISE_WORDS_FILE:
+                    state.attribution_index = await asyncio.to_thread(
+                        build_attribution_index,
+                        state.target_mapping,
+                        state.keyword_targets,
+                        state.noise_dictionary,
+                    )
             except Exception as e:
                 log(f"[!] Error reloading {filepath}: {e}")

@@ -8,7 +8,7 @@ from typing import List, Dict, Any, Optional, Tuple
 from urllib.parse import quote, urlencode
 
 from .config import DISCORD_WEBHOOK, EMAIL_ENABLED, EMAIL_SUBJECT
-from .models import AlertInfo
+from .models import CAMPAIGN_SUBDOMAIN_METHOD, AlertInfo
 from .state import state
 from .utils import (
     defang_domain,
@@ -365,7 +365,11 @@ def build_embed(
             field_value = f"**{target['name']}**\nContact: {target['email']}\n{evidence_text}"
             insert_at = 1
         else:
-            field_name = "🔎 Fuzzy Attribution"
+            field_name = (
+                "🧭 Campaign Subdomain Attribution"
+                if fuzzy.method == CAMPAIGN_SUBDOMAIN_METHOD
+                else "🔎 Fuzzy Attribution"
+            )
             field_value = evidence_text
             insert_at = 2 if target_info else 1
         embed["fields"].insert(

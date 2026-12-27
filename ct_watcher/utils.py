@@ -17,7 +17,12 @@ from .config import (
     SMTP_HOST,
     SMTP_PORT,
 )
-from .models import DuoCheckResult, FuzzyAttribution, NoiseDictionary
+from .models import (
+    CAMPAIGN_SUBDOMAIN_METHOD,
+    DuoCheckResult,
+    FuzzyAttribution,
+    NoiseDictionary,
+)
 
 
 def defang_domain(domain: str) -> str:
@@ -218,8 +223,8 @@ def _build_fuzzy_attribution_note(fuzzy_attribution: FuzzyAttribution) -> str:
     if not fuzzy_attribution.evidence:
         raise ValueError("fuzzy_attribution.evidence is required for fuzzy emails")
     lines = [
-        "Note: Fuzzy attribution — no exact target identifier matched.",
-        "I associated this alert with your organization based on the following evidence:",
+        "Note: I couldn't match this certificate directly to your organization.",
+        "I associated it with you based on the following close-match evidence:",
     ]
     lines.extend(f"- {entry}" for entry in fuzzy_attribution.evidence)
     lines.append(
@@ -227,6 +232,30 @@ def _build_fuzzy_attribution_note(fuzzy_attribution: FuzzyAttribution) -> str:
         " organization, please let me know."
     )
     return "\n".join(lines)
+
+
+def _build_campaign_subdomain_attribution_note(
+    fuzzy_attribution: FuzzyAttribution,
+) -> str:
+    if not fuzzy_attribution.evidence:
+        raise ValueError("evidence is required for campaign subdomain attribution emails")
+    lines = [
+        "Note: I couldn't match this certificate directly to your organization.",
+        "I associated it with you because its hostname shares a campaign subdomain with earlier"
+        " alerts strongly linked to your organization:",
+    ]
+    lines.extend(f"- {entry}" for entry in fuzzy_attribution.evidence)
+    lines.append(
+        "Please verify this attribution. If you believe it reached the wrong"
+        " organization, please let me know."
+    )
+    return "\n".join(lines)
+
+
+def _build_attribution_note(fuzzy_attribution: FuzzyAttribution) -> str:
+    if fuzzy_attribution.method == CAMPAIGN_SUBDOMAIN_METHOD:
+        return _build_campaign_subdomain_attribution_note(fuzzy_attribution)
+    return _build_fuzzy_attribution_note(fuzzy_attribution)
 
 
 def build_identifier_text(
@@ -249,11 +278,11 @@ def build_identifier_text(
         duo_urls = [f"https://api-{aid}.duosecurity.com" for aid in api_ids]
         duo_str = "\n".join(duo_urls)
         if fuzzy_attribution:
-            note = _build_fuzzy_attribution_note(fuzzy_attribution)
+            note = _build_attribution_note(fuzzy_attribution)
             return f"Duo API hostname:\n{duo_str}\n\n{note}"
         return f"Duo API hostname:\n{duo_str}\n\n{_DUO_ATTRIBUTION_NOTE}"
     if fuzzy_attribution:
-        return _build_fuzzy_attribution_note(fuzzy_attribution)
+        return _build_attribution_note(fuzzy_attribution)
     return ""
 
 
@@ -273,6 +302,10 @@ def format_fuzzy_attribution(fuzzy_attribution: FuzzyAttribution) -> str:
     """Format fuzzy confidence, method, and evidence for notification channels."""
     lines = [f"{fuzzy_attribution.confidence.capitalize()} confidence — {fuzzy_attribution.method}"]
     lines.extend(f"- {entry}" for entry in fuzzy_attribution.evidence)
+    if fuzzy_attribution.method == CAMPAIGN_SUBDOMAIN_METHOD:
+        lines.append(
+            "Please verify this attribution; it is inferred from a shared campaign subdomain."
+        )
     return "\n".join(lines)
 
 

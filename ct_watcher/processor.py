@@ -38,7 +38,7 @@ from .logger import log_alert_to_csv
 from .early_warning_engine import early_warning_engine
 from .registration_history import is_reregistered_after_recorded
 from .console import log
-from .models import AlertInfo
+from .models import CAMPAIGN_SUBDOMAIN_METHOD, AlertInfo
 from .utils import (
     duo_similarweb_url,
     extract_target_id,
@@ -379,13 +379,15 @@ def _finalize_alert(
         keyword_email = (keyword_target.get("email") or "").strip().lower()
         if keyword_email not in resolved_emails:
             resolved_targets.append((keyword_target, []))
-    if fuzzy_attribution is not None and fuzzy_attribution.confidence == "high":
+    if (
+        fuzzy_attribution is not None
+        and fuzzy_attribution.confidence == "high"
+        and fuzzy_attribution.method != CAMPAIGN_SUBDOMAIN_METHOD
+    ):
         resolved_targets = [(fuzzy_attribution.target_info, api_ids)]
 
+    alert_key = (serial_number or "").strip() or (sha256 or "").strip() or f"{domain}:{not_before}"
     if resolved_targets:
-        alert_key = (
-            (serial_number or "").strip() or (sha256 or "").strip() or f"{domain}:{not_before}"
-        )
         for resolved_target, resolved_ids in resolved_targets:
             state.attribution_index.record_attributed_alert(
                 api_ids=resolved_ids,
@@ -394,6 +396,14 @@ def _finalize_alert(
                 alert_key=alert_key,
                 noise_dictionary=state.noise_dictionary,
             )
+
+    state.attribution_index.record_snapshot_attribution(
+        api_ids=api_ids,
+        all_domains=all_domains,
+        target_mapping=state.target_mapping,
+        keyword_targets=state.keyword_targets,
+        noise_dictionary=state.noise_dictionary,
+    )
 
     _dispatch_alert(alert)
     state.increment_alerts_count()

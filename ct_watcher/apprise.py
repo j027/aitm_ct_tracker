@@ -5,7 +5,7 @@ from typing import List, Optional
 import apprise
 
 from .config import APPRISE_URLS, EMAIL_ENABLED
-from .models import AlertInfo
+from .models import CAMPAIGN_SUBDOMAIN_METHOD, AlertInfo
 from .state import state
 from .utils import (
     defang_domain,
@@ -46,6 +46,8 @@ def build_apprise_alert(alert: AlertInfo) -> str:
         if fuzzy.confidence == "medium":
             target = fuzzy.target_info
             lines.append(f"**{possible_target_label()}:** {target['name']} ({target['email']})")
+        elif fuzzy.method == CAMPAIGN_SUBDOMAIN_METHOD:
+            lines.append("**Campaign Subdomain Attribution:**")
         else:
             lines.append("**Fuzzy Attribution:**")
         lines.append(format_fuzzy_attribution(fuzzy))

@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, FrozenSet, List, Tuple
 
+CAMPAIGN_SUBDOMAIN_METHOD = "campaign_subdomain_inferred"
+
 
 @dataclass(frozen=True)
 class NoiseDictionary:

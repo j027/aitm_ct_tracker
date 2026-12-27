@@ -7,7 +7,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from ct_watcher.email_sender import _build_email_body, send_automated_target_email
-from ct_watcher.models import FuzzyAttribution
+from ct_watcher.models import CAMPAIGN_SUBDOMAIN_METHOD, FuzzyAttribution
 from ct_watcher.state import state
 
 COASTAL = {
@@ -60,6 +60,46 @@ class TestBuildEmailBody:
         assert "https://api-deadbeef.duosecurity.com" in body
 
 
+class TestCampaignSubdomainEmail:
+    def test_campaign_subdomain_email_includes_plain_language_disclaimer(self):
+        attribution = FuzzyAttribution(
+            target_info=COASTAL,
+            confidence="high",
+            method=CAMPAIGN_SUBDOMAIN_METHOD,
+            evidence=[
+                "Campaign subdomain `campaign.example.test` has a single strong prior attribution"
+                " to Example Coastal University."
+            ],
+            watch_key="aa11bb22",
+        )
+        with patch.object(state, "email_template", "{IDENTIFIER}\n\nIOCs:\n{IOCS_LIST}"):
+            body = _build_email_body(
+                all_domains=["portal.campaign.example.test"],
+                non_cdn_ips=None,
+                api_ids=[],
+                fuzzy_attribution=attribution,
+            )
+
+        assert "couldn't match this certificate directly" in body
+        assert "shares a campaign subdomain" in body
+        assert "`campaign.example.test`" in body
+        assert "Please verify this attribution" in body
+
+    def test_campaign_subdomain_email_requires_evidence(self):
+        attribution = FuzzyAttribution(
+            target_info=COASTAL,
+            confidence="high",
+            method=CAMPAIGN_SUBDOMAIN_METHOD,
+        )
+        with pytest.raises(ValueError, match="evidence is required"):
+            _build_email_body(
+                all_domains=["portal.campaign.example.test"],
+                non_cdn_ips=None,
+                api_ids=[],
+                fuzzy_attribution=attribution,
+            )
+
+
 class TestFuzzyEmail:
     def test_fuzzy_email_includes_observed_id_evidence_and_warning(self):
         with patch.object(state, "email_template", "{IDENTIFIER}\n\nIOCs:\n{IOCS_LIST}"):
@@ -71,8 +111,9 @@ class TestFuzzyEmail:
             )
 
         assert "https://api-aabb22.duosecurity.com" in body
-        assert "Fuzzy attribution" in body
-        assert "no exact target identifier matched" in body
+        assert "couldn't match this certificate directly" in body
+        assert "close-match evidence" in body
+        assert "target identifier" not in body
         assert "`aabb22`" in body
         assert "`aa11bb22`" in body
         assert "edit distance 2" in body

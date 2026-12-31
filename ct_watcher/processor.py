@@ -39,7 +39,12 @@ from .logger import log_alert_to_csv
 from .early_warning_engine import early_warning_engine
 from .registration_history import is_reregistered_after_recorded
 from .console import log
-from .models import CAMPAIGN_SUBDOMAIN_METHOD, AlertInfo, KeywordTargetMatch
+from .models import (
+    CAMPAIGN_SUBDOMAIN_METHOD,
+    AlertInfo,
+    FuzzyAttribution,
+    KeywordTargetMatch,
+)
 from .utils import (
     duo_similarweb_url,
     extract_target_id,
@@ -70,6 +75,15 @@ class _EmailRecipient:
     keyword_matches: List[KeywordTargetMatch] = field(default_factory=list)
 
 
+@dataclass
+class _ResolvedTargets:
+    duo_targets: List[tuple[str, Dict[str, Any]]]
+    keyword_matches: List[KeywordTargetMatch]
+    recipients: List[_EmailRecipient]
+    primary_target: Dict[str, Any] | None
+    fuzzy_attribution: FuzzyAttribution | None
+
+
 def _ordered_unique(values):
     result = []
     seen = set()
@@ -94,6 +108,81 @@ def _build_keyword_match(
         target_info=target_info,
         matched_keywords=matched_keywords,
         match_domains=list(match_domains),
+    )
+
+
+def _resolve_alert_targets(
+    api_ids: List[str],
+    api_id: str | None,
+    all_domains: List[str],
+    keyword_matches: List[KeywordTargetMatch] | None,
+) -> _ResolvedTargets:
+    """Resolve Duo/keyword/fuzzy targets and group email recipients."""
+    keyword_matches = list(keyword_matches or [])
+
+    primary_duo_id = None
+    if api_id and api_id in state.target_mapping:
+        primary_duo_id = api_id
+    else:
+        primary_duo_id = next(
+            (aid for aid in api_ids if aid in state.target_mapping),
+            None,
+        )
+
+    ordered_duo_ids = []
+    if primary_duo_id:
+        ordered_duo_ids.append(primary_duo_id)
+    ordered_duo_ids.extend(
+        aid for aid in api_ids if aid != primary_duo_id and aid in state.target_mapping
+    )
+    duo_targets = [(aid, state.target_mapping[aid]) for aid in ordered_duo_ids]
+
+    fuzzy_attribution = None
+    if not duo_targets and not keyword_matches:
+        fuzzy_attribution = resolve_fuzzy_attribution(
+            api_ids,
+            all_domains,
+            state.target_mapping,
+            state.noise_dictionary,
+            state.attribution_index,
+        )
+
+    target_info = duo_targets[0][1] if duo_targets else None
+    if target_info is None and keyword_matches:
+        target_info = keyword_matches[0].target_info
+    if (
+        target_info is None
+        and fuzzy_attribution is not None
+        and fuzzy_attribution.confidence == "high"
+    ):
+        target_info = fuzzy_attribution.target_info
+
+    recipients = []
+    recipients_by_email = {}
+
+    def recipient_for(ti):
+        email = (ti.get("email") or "").strip().lower()
+        if email and email in recipients_by_email:
+            return recipients_by_email[email]
+        recipient = _EmailRecipient(target_info=ti)
+        recipients.append(recipient)
+        if email:
+            recipients_by_email[email] = recipient
+        return recipient
+
+    for aid, ti in duo_targets:
+        recipient = recipient_for(ti)
+        recipient.target_api_ids.append(aid)
+    for match in keyword_matches:
+        recipient = recipient_for(match.target_info)
+        recipient.keyword_matches.append(match)
+
+    return _ResolvedTargets(
+        duo_targets=duo_targets,
+        keyword_matches=keyword_matches,
+        recipients=recipients,
+        primary_target=target_info,
+        fuzzy_attribution=fuzzy_attribution,
     )
 
 
@@ -231,64 +320,12 @@ def _finalize_alert(
     ``_handle_keyword_match`` after their handler-specific detection logic
     is complete.
     """
-    keyword_matches = list(keyword_matches or [])
-
-    primary_duo_id = None
-    if api_id and api_id in state.target_mapping:
-        primary_duo_id = api_id
-    else:
-        primary_duo_id = next(
-            (aid for aid in api_ids if aid in state.target_mapping),
-            None,
-        )
-
-    ordered_duo_ids = []
-    if primary_duo_id:
-        ordered_duo_ids.append(primary_duo_id)
-    ordered_duo_ids.extend(
-        aid for aid in api_ids if aid != primary_duo_id and aid in state.target_mapping
-    )
-    duo_targets = [(aid, state.target_mapping[aid]) for aid in ordered_duo_ids]
-
-    fuzzy_attribution = None
-    if not duo_targets and not keyword_matches:
-        fuzzy_attribution = resolve_fuzzy_attribution(
-            api_ids,
-            all_domains,
-            state.target_mapping,
-            state.noise_dictionary,
-            state.attribution_index,
-        )
-
-    target_info = duo_targets[0][1] if duo_targets else None
-    if target_info is None and keyword_matches:
-        target_info = keyword_matches[0].target_info
-    if (
-        target_info is None
-        and fuzzy_attribution is not None
-        and fuzzy_attribution.confidence == "high"
-    ):
-        target_info = fuzzy_attribution.target_info
-
-    recipients = []
-    recipients_by_email = {}
-
-    def recipient_for(ti):
-        email = (ti.get("email") or "").strip().lower()
-        if email and email in recipients_by_email:
-            return recipients_by_email[email]
-        recipient = _EmailRecipient(target_info=ti)
-        recipients.append(recipient)
-        if email:
-            recipients_by_email[email] = recipient
-        return recipient
-
-    for aid, ti in duo_targets:
-        recipient = recipient_for(ti)
-        recipient.target_api_ids.append(aid)
-    for match in keyword_matches:
-        recipient = recipient_for(match.target_info)
-        recipient.keyword_matches.append(match)
+    resolved = _resolve_alert_targets(api_ids, api_id, all_domains, keyword_matches)
+    duo_targets = resolved.duo_targets
+    keyword_matches = resolved.keyword_matches
+    recipients = resolved.recipients
+    target_info = resolved.primary_target
+    fuzzy_attribution = resolved.fuzzy_attribution
 
     # Send emails — one per distinct recipient, combining Duo and keyword
     # identifiers when both point at the same organization.

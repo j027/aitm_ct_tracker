@@ -10,7 +10,7 @@ Monitors certificate transparency logs for AitM phishing infrastructure. Tracks 
 | `known_domains.txt` | Known attacker domains, so new certs on these are flagged high-confidence. |
 | `expired_domains.txt` | Expired/unregistered attacker domains. Watcher silently skips these. Managed by `expiry_checker.py`. |
 | `known_ips.txt` | Known attacker IPs, so low-confidence matches resolving here are upgraded. |
-| `watched_org_ids.txt` | Optional. Org IDs (one per line) whose alerts are also sent to `DISCORD_WEBHOOK_WATCHED`. |
+| `watched_org_ids.txt` | Optional. Target IDs (Duo IDs or keyword target IDs, one per line) whose alerts are also sent to `DISCORD_WEBHOOK_WATCHED` and used by `SMTP_ONLY_WATCHED`. |
 | `early_warning_profiles.json` | Optional. Nameserver-pair profiles for early-warning candidate checks. Hot-reloaded. |
 | `noise_words.txt` | Common `api-<id>` words to ignore, plus explicit trailing-digit patterns. Hot-reloaded. |
 
@@ -56,6 +56,49 @@ Monitors certificate transparency logs for AitM phishing infrastructure. Tracks 
 - `keywords` is a list of strings to match as substrings within subdomain parts (case-insensitive). If omitted, the JSON key itself is used as the keyword.
 - `exclude_domains` is an optional list of domain suffixes whose keyword matches should be ignored. It only affects keyword matching; Duo ID/pattern detection and known-attacker detection are unaffected. `example.edu` matches `example.edu` and `*.example.edu`, but not `notexample.edu` or `example.edu.evil.com`.
 - If a certificate matches multiple Duo or keyword targets, one alert is emitted containing all matches. Each distinct recipient receives one email covering their own matches; targets sharing an email address are combined into one email.
+
+## Watched Organizations
+
+`watched_org_ids.txt` lists organizations whose alerts should also go to the watched destinations. Add one **target identifier** per line. Leading/trailing whitespace is ignored, entries are case-insensitive, and blank lines and lines starting with `#` are ignored.
+
+Each entry is an identifier from `targets.json`:
+
+- **Duo target:** use its JSON key (the Duo ID).
+- **Keyword target** (`"type": "keyword"`): use its JSON key (the keyword target ID), not the individual patterns in its `"keywords"` list.
+- **Duo + keyword target:** use its Duo ID. A target configured for both Duo and keyword matching is still one organization: watching its Duo ID also covers alerts that match only through its keywords, and watching a keyword target ID for the same organization also covers alerts that match only through Duo.
+
+Watched entries are resolved to an organization identity using the normalized target email from `targets.json`, falling back to the target name when no email is configured; the email itself is not a watched entry. Identifiers for the same organization are interchangeable, including separate keyword targets that share an email address.
+
+Watched matching applies to:
+
+- `DISCORD_WEBHOOK_WATCHED` (and `APPRISE_URLS_WATCHED`, when configured);
+- automated emails when `SMTP_ONLY_WATCHED=true`.
+
+Example:
+
+```json
+{
+  "abcde123": {
+    "name": "Example University",
+    "email": "security@example.edu",
+    "keywords": ["examplelogin"]
+  },
+  "examplecollege": {
+    "type": "keyword",
+    "name": "Example College",
+    "email": "security@college.example",
+    "keywords": ["examplecollege", "examplecollegeauth"]
+  }
+}
+```
+
+```text
+# Watching this Duo ID covers alerts for both abcde123 and its keyword matches.
+abcde123
+
+# Watching this keyword target ID covers all matches for Example College.
+examplecollege
+```
 
 ## Usage
 1. Clone the repository and navigate to the project directory.

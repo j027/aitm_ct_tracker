@@ -307,10 +307,12 @@ def load_known_attacker_ips(filepath: PathInput = KNOWN_IPS_FILE) -> Set[str]:
 
 
 def load_watched_org_ids(filepath: PathInput = WATCHED_ORG_IDS_FILE) -> Set[str]:
-    """Load watched organization IDs from file.
+    """Load watched organization identifiers from file.
 
-    Expected format: one target ID per line (same keys as targets.json).
-    Lines starting with '#' and blank lines are ignored.
+    Expected format: one target ID per line (a Duo ID or keyword target ID
+    from targets.json). Lines starting with '#' and blank lines are ignored.
+    Watched IDs resolve to organization identity at check time, so Duo and
+    keyword identifiers for the same target match interchangeably.
     """
     watched: Set[str] = set()
     if not os.path.exists(filepath):

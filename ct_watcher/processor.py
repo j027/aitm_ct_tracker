@@ -112,6 +112,14 @@ class _EmailDeliveryResult:
     state: str
 
 
+@dataclass(frozen=True)
+class _CertificateScan:
+    known_attacker_domains: List[str]
+    matched_patterns: Dict[str, str]
+    keyword_matches: List[KeywordTargetMatch]
+    all_api_ids: List[str]
+
+
 def _ordered_unique(values):
     result = []
     seen = set()
@@ -778,6 +786,52 @@ def _handle_keyword_match(
     return True
 
 
+def _scan_certificate(all_domains: List[str]) -> _CertificateScan:
+    """Scan certificate SANs for known attackers, Duo patterns, and keywords."""
+    known_attacker_domains = []
+    matched_patterns = {}
+    keyword_scan: Dict[str, list] = {}
+
+    for d in all_domains:
+        try:
+            domain = d.strip().lower()
+
+            if is_known_attacker_domain(domain, state.known_attacker_domains):
+                known_attacker_domains.append(domain)
+                continue
+
+            if DOMAIN_REGEX.match(domain):
+                aid = extract_target_id(domain)
+                if aid and not is_ignored_api_id(aid, state.noise_dictionary, state.target_mapping):
+                    if aid not in matched_patterns:
+                        matched_patterns[aid] = domain
+
+        except Exception as e:
+            log(f"[!] Error processing domain {d}: {e}")
+            continue
+
+    # Run keyword scan against all domains (including known attacker ones —
+    # so we can enrich the known-attacker alert with the correct target info
+    # even when no Duo ID is present).
+    if state.keyword_targets:
+        keyword_scan = match_keyword_targets(all_domains, state.keyword_targets)
+
+    keyword_matches = [
+        _build_keyword_match(
+            target_id,
+            state.keyword_targets[target_id],
+            match_domains,
+        )
+        for target_id, match_domains in keyword_scan.items()
+    ]
+    return _CertificateScan(
+        known_attacker_domains=known_attacker_domains,
+        matched_patterns=matched_patterns,
+        keyword_matches=keyword_matches,
+        all_api_ids=sorted(matched_patterns.keys()),
+    )
+
+
 def process_message(message_str: str) -> None:
     """Process incoming CT log message from certstream server."""
     try:
@@ -836,47 +890,9 @@ def process_message(message_str: str) -> None:
         state.increment_cert_count()
 
         # First pass: collect Duo api-IDs, known attacker domains, and keyword matches
-        known_attacker_domains = []
-        matched_patterns = {}
-        keyword_scan: Dict[str, list] = {}
+        scan = _scan_certificate(all_domains)
 
-        for d in all_domains:
-            try:
-                domain = d.strip().lower()
-
-                if is_known_attacker_domain(domain, state.known_attacker_domains):
-                    known_attacker_domains.append(domain)
-                    continue
-
-                if DOMAIN_REGEX.match(domain):
-                    aid = extract_target_id(domain)
-                    if aid and not is_ignored_api_id(
-                        aid, state.noise_dictionary, state.target_mapping
-                    ):
-                        if aid not in matched_patterns:
-                            matched_patterns[aid] = domain
-
-            except Exception as e:
-                log(f"[!] Error processing domain {d}: {e}")
-                continue
-
-        # Run keyword scan against all domains (including known attacker
-        # ones — so we can enrich the known-attacker alert with the correct
-        # target info even when no Duo ID is present).
-        if state.keyword_targets:
-            keyword_scan = match_keyword_targets(all_domains, state.keyword_targets)
-
-        keyword_matches = [
-            _build_keyword_match(
-                target_id,
-                state.keyword_targets[target_id],
-                match_domains,
-            )
-            for target_id, match_domains in keyword_scan.items()
-        ]
-        all_api_ids = sorted(matched_patterns.keys())
-
-        if known_attacker_domains:
+        if scan.known_attacker_domains:
             # Auto-generated base-domain certificates (Cloudflare Universal
             # SSL, registrar/CDN parking) for known attacker domains contain
             # only the apex, www., and *. forms — no target subdomain and
@@ -893,7 +909,7 @@ def process_message(message_str: str) -> None:
                     )
                 return
 
-            first_domain = known_attacker_domains[0]
+            first_domain = scan.known_attacker_domains[0]
             _handle_known_attacker(
                 first_domain,
                 all_domains,
@@ -902,33 +918,33 @@ def process_message(message_str: str) -> None:
                 certkit_url,
                 sha256,
                 serial_number,
-                api_ids=all_api_ids,
-                keyword_matches=keyword_matches,
+                api_ids=scan.all_api_ids,
+                keyword_matches=scan.keyword_matches,
                 issuer=issuer,
             )
-        elif matched_patterns:
+        elif scan.matched_patterns:
             # A pattern match can also carry keywords for other organizations
             # (attackers sometimes mix Duo IDs and keywords).
             _handle_pattern_match(
-                list(matched_patterns.values())[0],
+                list(scan.matched_patterns.values())[0],
                 all_domains,
                 cert_id,
                 not_before,
                 certkit_url,
                 sha256,
                 serial_number,
-                api_ids=all_api_ids,
-                keyword_matches=keyword_matches,
+                api_ids=scan.all_api_ids,
+                keyword_matches=scan.keyword_matches,
                 issuer=issuer,
             )
-        elif keyword_matches:
+        elif scan.keyword_matches:
             # Keyword-only matches — one confidence decision and one claim
             # cover every matching target on the certificate.
             _handle_keyword_match(
                 all_domains,
                 cert_id,
                 not_before,
-                keyword_matches,
+                scan.keyword_matches,
                 certkit_url,
                 sha256,
                 serial_number,

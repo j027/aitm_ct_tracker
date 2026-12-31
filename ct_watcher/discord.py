@@ -381,23 +381,42 @@ def build_embed(
             },
         )
 
-    if alert.keyword:
-        if alert.matched_keywords:
+    if len(alert.keyword_matches) == 1:
+        match = alert.keyword_matches[0]
+        if match.matched_keywords:
             embed["fields"].append(
                 {
                     "name": "📋 Matched keyword(s)",
-                    "value": ", ".join(f"`{k}`" for k in alert.matched_keywords),
+                    "value": ", ".join(f"`{k}`" for k in match.matched_keywords),
                     "inline": False,
                 }
             )
-        if alert.keyword_match_domains:
+        if match.match_domains:
             embed["fields"].append(
                 {
                     "name": "🌐 Matching Domains",
-                    "value": "\n".join(alert.keyword_match_domains[:20]),
+                    "value": "\n".join(match.match_domains[:20]),
                     "inline": False,
                 }
             )
+    elif alert.keyword_matches:
+        target_blocks = []
+        for match in alert.keyword_matches:
+            target = match.target_info
+            lines = [f"**{target['name']}** — {target['email']}"]
+            if match.matched_keywords:
+                lines.append("Keywords: " + ", ".join(f"`{k}`" for k in match.matched_keywords))
+            if match.match_domains:
+                domain_lines = "\n".join(match.match_domains[:20])
+                lines.append(f"Domains:\n{domain_lines}")
+            target_blocks.append("\n".join(lines))
+        embed["fields"].append(
+            {
+                "name": "📋 Keyword Targets",
+                "value": _cap_text("\n\n".join(target_blocks), DISCORD_MAX_FIELD_VALUE),
+                "inline": False,
+            }
+        )
     if alert.api_ids:
         duo_str, targets_str = format_duo_ids(alert.api_ids, state.target_mapping, alert.duo_checks)
         if targets_str is not None:

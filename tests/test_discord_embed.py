@@ -5,11 +5,25 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from ct_watcher.discord import build_embed, _build_minimal_embed
-from ct_watcher.models import AlertInfo, DuoCheckResult
+from ct_watcher.models import AlertInfo, DuoCheckResult, KeywordTargetMatch
 
 
 SAMPLE_TARGET = {"name": "Test University", "email": "security@test.edu"}
 SAMPLE_TARGET_MAPPING = {"529aed63": SAMPLE_TARGET}
+
+
+def _keyword_match(
+    target_id="examkeyword",
+    matched_keywords=None,
+    match_domains=None,
+    target=None,
+):
+    return KeywordTargetMatch(
+        target_id=target_id,
+        target_info=target or SAMPLE_TARGET,
+        matched_keywords=matched_keywords or [target_id],
+        match_domains=match_domains or [f"{target_id}.evil.example.com"],
+    )
 
 
 def _make_alert(**overrides):
@@ -252,9 +266,7 @@ class TestDiscordDuoCheck:
             _make_alert(
                 domain="api-abcde.evil.example.com",
                 all_domains=["api-abcde.evil.example.com", "examkeyword.evil.example.com"],
-                keyword="examkeyword",
-                matched_keywords=["examkeyword"],
-                keyword_match_domains=["examkeyword.evil.example.com"],
+                keyword_matches=[_keyword_match()],
                 api_ids=["abcde"],
                 duo_checks={"abcde": DuoCheckResult("invalid", ["54.241.191.167"])},
                 target_info={"name": "Example University", "email": "security@example.edu"},
@@ -353,9 +365,7 @@ class TestDiscordDuoCheck:
             _make_alert(
                 domain="api-abcde.evil.example.com",
                 all_domains=["api-abcde.evil.example.com", "examkeyword.evil.example.com"],
-                keyword="examkeyword",
-                matched_keywords=["examkeyword"],
-                keyword_match_domains=["examkeyword.evil.example.com"],
+                keyword_matches=[_keyword_match()],
                 api_ids=["abcde"],
                 duo_checks={"abcde": DuoCheckResult("valid", ["3.145.240.61"])},
                 target_info={"name": "Example University", "email": "security@example.edu"},
@@ -378,9 +388,13 @@ class TestDiscordEmbedFields:
     def test_keyword_fields_show_actual_matches_without_target_key(self):
         embed = build_embed(
             _make_alert(
-                keyword="berkeley",
-                matched_keywords=["calcentraltiw"],
-                keyword_match_domains=["calcentraltiw.evil.example.com"],
+                keyword_matches=[
+                    _keyword_match(
+                        target_id="example",
+                        matched_keywords=["samplekeyword"],
+                        match_domains=["samplekeyword.evil.example.com"],
+                    )
+                ],
             )
         )
         field_names = [f["name"] for f in embed["fields"]]
@@ -388,8 +402,38 @@ class TestDiscordEmbedFields:
 
         matched_fields = [f for f in embed["fields"] if f["name"] == "📋 Matched keyword(s)"]
         assert len(matched_fields) == 1
-        assert matched_fields[0]["value"] == "`calcentraltiw`"
-        assert "berkeley" not in matched_fields[0]["value"]
+        assert matched_fields[0]["value"] == "`samplekeyword`"
+        assert "example" not in matched_fields[0]["value"]
+
+    @patch("ct_watcher.discord.EMAIL_ENABLED", False)
+    def test_multiple_keyword_targets_are_grouped(self):
+        embed = build_embed(
+            _make_alert(
+                keyword_matches=[
+                    _keyword_match(
+                        target_id="alpha",
+                        matched_keywords=["alpha"],
+                        match_domains=["alpha.evil.example.com"],
+                        target={"name": "Example University", "email": "security@example.edu"},
+                    ),
+                    _keyword_match(
+                        target_id="beta",
+                        matched_keywords=["beta", "sample"],
+                        match_domains=["beta.evil.example.com"],
+                        target={"name": "Example College", "email": "security@college.example"},
+                    ),
+                ]
+            )
+        )
+
+        field = [f for f in embed["fields"] if f["name"] == "📋 Keyword Targets"][0]
+        assert "Example University" in field["value"]
+        assert "`alpha`" in field["value"]
+        assert "alpha.evil.example.com" in field["value"]
+        assert "Example College" in field["value"]
+        assert "`beta`, `sample`" in field["value"]
+        assert "beta.evil.example.com" in field["value"]
+        assert not [f for f in embed["fields"] if f["name"] == "📋 Matched keyword(s)"]
 
     @patch("ct_watcher.discord.EMAIL_ENABLED", False)
     def test_matched_domain_defanged(self):

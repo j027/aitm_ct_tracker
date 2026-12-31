@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, List, Tuple
+from typing import Any, Dict, FrozenSet, List, Tuple
 
 CAMPAIGN_SUBDOMAIN_METHOD = "campaign_subdomain_inferred"
 
@@ -35,6 +35,16 @@ class FuzzyAttribution:
     evidence: List[str] = field(default_factory=list)
     watch_key: str | None = None
     observed_id: str | None = None
+
+
+@dataclass(frozen=True)
+class KeywordTargetMatch:
+    """One keyword target matched by a certificate."""
+
+    target_id: str
+    target_info: Dict[str, Any]
+    matched_keywords: List[str]
+    match_domains: List[str]
 
 
 @dataclass(frozen=True)
@@ -72,9 +82,7 @@ class AlertInfo:
     sha256: str | None = None
     serial_number: str | None = None
     issuer: str | None = None
-    keyword: str | None = None
-    keyword_match_domains: List[str] | None = None
-    matched_keywords: List[str] | None = None
+    keyword_matches: List[KeywordTargetMatch] = field(default_factory=list)
     duo_checks: Dict[str, DuoCheckResult] = field(default_factory=dict)
     fuzzy_attribution: FuzzyAttribution | None = None
     unknown_duo_ids: List[str] = field(default_factory=list)

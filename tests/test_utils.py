@@ -139,19 +139,19 @@ class TestBuildIdentifierText:
 
     def test_keyword_match(self):
         result = build_identifier_text(
-            keyword="berkeley",
-            matched_keywords=["calcentraltiw"],
+            keyword="targetkey",
+            matched_keywords=["samplekeyword"],
         )
-        assert "Matched keyword(s): calcentraltiw" in result
-        assert "berkeley" not in result
+        assert "Matched keyword(s): samplekeyword" in result
+        assert "targetkey" not in result
 
     def test_keyword_overrides_api_ids(self):
         result = build_identifier_text(
             api_ids=["deadbeef"],
-            keyword="berkeley",
-            matched_keywords=["calcentraltiw"],
+            keyword="example",
+            matched_keywords=["samplekeyword"],
         )
-        assert "Matched keyword(s): calcentraltiw" in result
+        assert "Matched keyword(s): samplekeyword" in result
         assert "duosecurity.com" not in result
 
     def test_multiple_matched_keywords(self):
@@ -167,8 +167,8 @@ class TestBuildIdentifierText:
 
     def test_keyword_attribution_note(self):
         result = build_identifier_text(
-            keyword="berkeley",
-            matched_keywords=["calcentraltiw"],
+            keyword="targetkey",
+            matched_keywords=["samplekeyword"],
         )
         assert "keyword match" in result
         assert "more likely to result in false positives" in result

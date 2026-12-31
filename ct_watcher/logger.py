@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import os
 import threading
 from dataclasses import asdict
@@ -48,6 +49,7 @@ _COLUMNS = [
     "fuzzy_evidence",
     "duo_similarweb_urls",
     "issuer",
+    "keyword_targets",
 ]
 
 _LIST_FIELDS = {
@@ -60,6 +62,16 @@ _LIST_FIELDS = {
     "keyword_match_domains",
     "matched_keywords",
 }
+
+
+def _ordered_unique(values) -> list:
+    result = []
+    seen = set()
+    for value in values:
+        if value not in seen:
+            seen.add(value)
+            result.append(value)
+    return result
 
 
 def _ensure_csv_header(path: PathInput) -> None:
@@ -103,6 +115,29 @@ def log_alert_to_csv(alert: AlertInfo, log_path: PathInput | None = None) -> Non
         f"{aid}:{'+'.join(check.a_records)}" for aid, check in alert.duo_checks.items()
     )
     row["duo_similarweb_urls"] = "|".join(duo_similarweb_url(aid) for aid in alert.unknown_duo_ids)
+    row["keyword"] = "|".join(match.target_id for match in alert.keyword_matches)
+    row["keyword_match_domains"] = _ordered_unique(
+        domain for match in alert.keyword_matches for domain in match.match_domains
+    )
+    row["matched_keywords"] = _ordered_unique(
+        keyword for match in alert.keyword_matches for keyword in match.matched_keywords
+    )
+    row["keyword_targets"] = (
+        json.dumps(
+            [
+                {
+                    "target_id": match.target_id,
+                    "target_name": match.target_info.get("name", ""),
+                    "target_email": match.target_info.get("email", ""),
+                    "matched_keywords": match.matched_keywords,
+                    "match_domains": match.match_domains,
+                }
+                for match in alert.keyword_matches
+            ]
+        )
+        if alert.keyword_matches
+        else ""
+    )
     for key in _LIST_FIELDS:
         val = row.get(key)
         if val:
@@ -115,8 +150,7 @@ def log_alert_to_csv(alert: AlertInfo, log_path: PathInput | None = None) -> Non
     else:
         row["target_name"] = ""
         row["target_email"] = ""
-    if row.get("keyword") is None:
-        row["keyword"] = ""
+    row.pop("keyword_matches")
     fuzzy_attribution = row.pop("fuzzy_attribution")
     if fuzzy_attribution:
         fuzzy_target = fuzzy_attribution["target_info"]

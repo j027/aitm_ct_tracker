@@ -5,8 +5,10 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import json
+
 from ct_watcher.logger import _COLUMNS, log_alert_to_csv
-from ct_watcher.models import AlertInfo, DuoCheckResult, FuzzyAttribution
+from ct_watcher.models import AlertInfo, DuoCheckResult, FuzzyAttribution, KeywordTargetMatch
 
 
 def _make_alert(**overrides):
@@ -183,7 +185,16 @@ class TestCsvLogging:
         with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".csv") as f:
             tmp = f.name
         try:
-            alert = _make_alert(matched_keywords=["calcentraltiw", "login"])
+            alert = _make_alert(
+                keyword_matches=[
+                    KeywordTargetMatch(
+                        target_id="example",
+                        target_info={"name": "Example", "email": "security@example.edu"},
+                        matched_keywords=["samplekeyword", "login"],
+                        match_domains=["samplekeyword.evil.example.com"],
+                    )
+                ]
+            )
             log_alert_to_csv(alert, log_path=tmp)
 
             with open(tmp) as f:
@@ -195,7 +206,7 @@ class TestCsvLogging:
             assert row["all_ips"] == "1.2.3.4|5.6.7.8"
             assert row["non_cdn_ips"] == "1.2.3.4"
             assert row["confirmed_attacker_ip_matches"] == "1.2.3.4"
-            assert row["matched_keywords"] == "calcentraltiw|login"
+            assert row["matched_keywords"] == "samplekeyword|login"
         finally:
             os.unlink(tmp)
 
@@ -208,7 +219,6 @@ class TestCsvLogging:
                 all_ips=None,
                 non_cdn_ips=None,
                 confirmed_attacker_ip_matches=None,
-                matched_keywords=None,
             )
             log_alert_to_csv(alert, log_path=tmp)
 
@@ -281,6 +291,91 @@ class TestCsvLogging:
                 "Observed `aabb22` closely matches `aa11bb22`.|"
                 "Label `coastalauth` supports the same target."
             )
+        finally:
+            os.unlink(tmp)
+
+    def test_multiple_keyword_targets_are_serialized(self):
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".csv") as f:
+            tmp = f.name
+        try:
+            alert = _make_alert(
+                keyword_matches=[
+                    KeywordTargetMatch(
+                        target_id="alpha",
+                        target_info={"name": "Example University", "email": "security@example.edu"},
+                        matched_keywords=["alpha", "sample"],
+                        match_domains=["alpha.evil.example.com"],
+                    ),
+                    KeywordTargetMatch(
+                        target_id="beta",
+                        target_info={
+                            "name": "Example College",
+                            "email": "security@college.example",
+                        },
+                        matched_keywords=["beta"],
+                        match_domains=["beta.evil.example.com", "alpha.evil.example.com"],
+                    ),
+                ]
+            )
+            log_alert_to_csv(alert, log_path=tmp)
+
+            with open(tmp, newline="") as f:
+                reader = csv.DictReader(f)
+                row = next(reader)
+            assert row["keyword"] == "alpha|beta"
+            assert row["matched_keywords"] == "alpha|sample|beta"
+            assert row["keyword_match_domains"] == ("alpha.evil.example.com|beta.evil.example.com")
+            assert json.loads(row["keyword_targets"]) == [
+                {
+                    "target_id": "alpha",
+                    "target_name": "Example University",
+                    "target_email": "security@example.edu",
+                    "matched_keywords": ["alpha", "sample"],
+                    "match_domains": ["alpha.evil.example.com"],
+                },
+                {
+                    "target_id": "beta",
+                    "target_name": "Example College",
+                    "target_email": "security@college.example",
+                    "matched_keywords": ["beta"],
+                    "match_domains": [
+                        "beta.evil.example.com",
+                        "alpha.evil.example.com",
+                    ],
+                },
+            ]
+        finally:
+            os.unlink(tmp)
+
+    def test_old_header_is_extended_with_keyword_targets_column(self):
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".csv") as f:
+            tmp = f.name
+        try:
+            old_columns = _COLUMNS[:-1]
+            with open(tmp, "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(old_columns)
+                writer.writerow(["old-value"] * len(old_columns))
+
+            alert = _make_alert(
+                keyword_matches=[
+                    KeywordTargetMatch(
+                        target_id="example",
+                        target_info={"name": "Example", "email": "security@example.edu"},
+                        matched_keywords=["example"],
+                        match_domains=["example.evil.com"],
+                    )
+                ]
+            )
+            log_alert_to_csv(alert, log_path=tmp)
+
+            with open(tmp, newline="") as f:
+                reader = csv.DictReader(f, restval="")
+                rows = list(reader)
+            assert reader.fieldnames == _COLUMNS
+            assert rows[0]["domain"] == "old-value"
+            assert rows[0]["keyword_targets"] == ""
+            assert json.loads(rows[1]["keyword_targets"])[0]["target_id"] == "example"
         finally:
             os.unlink(tmp)
 

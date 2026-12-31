@@ -38,7 +38,7 @@ from .logger import log_alert_to_csv
 from .early_warning_engine import early_warning_engine
 from .registration_history import is_reregistered_after_recorded
 from .console import log
-from .models import CAMPAIGN_SUBDOMAIN_METHOD, AlertInfo
+from .models import CAMPAIGN_SUBDOMAIN_METHOD, AlertInfo, KeywordTargetMatch
 from .utils import (
     duo_similarweb_url,
     extract_target_id,
@@ -144,8 +144,8 @@ def _dispatch_alert(alert: AlertInfo) -> None:
         primary_id = alert.fuzzy_attribution.watch_key
     elif alert.api_ids:
         primary_id = alert.api_ids[0]
-    if primary_id is None and alert.keyword:
-        primary_id = alert.keyword
+    if primary_id is None and alert.keyword_matches:
+        primary_id = alert.keyword_matches[0].target_id
     is_watched = primary_id is not None and primary_id in state.watched_org_ids
     watched_discord = DISCORD_WEBHOOK_WATCHED if is_watched else None
     watched_apprise = None
@@ -193,6 +193,20 @@ def _finalize_alert(
     # match can point at a different organization; email each distinct target
     # once so mixed Duo/keyword campaigns reach every affected org.
     keyword_target = state.keyword_targets.get(keyword) if keyword else None
+    keyword_matches = []
+    if keyword:
+        if keyword_target is None:
+            raise ValueError(f"Keyword target '{keyword}' is not configured")
+        if matched_keywords is None or keyword_match_domains is None:
+            raise ValueError("matched_keywords and keyword_match_domains are required")
+        keyword_matches = [
+            KeywordTargetMatch(
+                target_id=keyword,
+                target_info=keyword_target,
+                matched_keywords=list(matched_keywords),
+                match_domains=list(keyword_match_domains),
+            )
+        ]
 
     primary_duo_id = None
     if api_id and api_id in state.target_mapping:
@@ -360,9 +374,7 @@ def _finalize_alert(
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        keyword=keyword,
-        keyword_match_domains=keyword_match_domains if keyword else None,
-        matched_keywords=matched_keywords if keyword else None,
+        keyword_matches=keyword_matches,
         duo_checks=duo_checks,
         fuzzy_attribution=fuzzy_attribution,
         unknown_duo_ids=unknown_duo_ids,

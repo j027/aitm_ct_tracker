@@ -52,14 +52,27 @@ def build_apprise_alert(alert: AlertInfo) -> str:
             lines.append("**Fuzzy Attribution:**")
         lines.append(format_fuzzy_attribution(fuzzy))
 
-    if alert.keyword:
-        if alert.matched_keywords:
+    if len(alert.keyword_matches) == 1:
+        match = alert.keyword_matches[0]
+        if match.matched_keywords:
             lines.append(
-                "**Matched keyword(s):** " + ", ".join(f"`{k}`" for k in alert.matched_keywords)
+                "**Matched keyword(s):** " + ", ".join(f"`{k}`" for k in match.matched_keywords)
             )
-        if alert.keyword_match_domains:
-            kw_block = "\n".join(alert.keyword_match_domains[:20])
+        if match.match_domains:
+            kw_block = "\n".join(match.match_domains[:20])
             lines.append(f"**Matching Domains:**\n```\n{kw_block}\n```")
+    elif alert.keyword_matches:
+        lines.append("**Keyword Targets:**")
+        for match in alert.keyword_matches:
+            target = match.target_info
+            lines.append(f"**{target['name']}** ({target['email']})")
+            if match.matched_keywords:
+                lines.append(
+                    "Matched keywords: " + ", ".join(f"`{k}`" for k in match.matched_keywords)
+                )
+            if match.match_domains:
+                kw_block = "\n".join(match.match_domains[:20])
+                lines.append(f"Matching domains:\n```\n{kw_block}\n```")
     if alert.api_ids:
         duo_str, targets_str = format_duo_ids(alert.api_ids, state.target_mapping, alert.duo_checks)
         if targets_str is not None:

@@ -82,11 +82,11 @@ class TestFinalizeAlert:
     def test_keyword_matches_reach_email_and_alert(self):
         original_targets = state.state.keyword_targets
         state.state.keyword_targets = {
-            "berkeley": {
+            "example": {
                 "type": "keyword",
-                "name": "University of California, Berkeley",
-                "email": "security@berkeley.edu",
-                "keywords": ["calcentraltiw", "notmatched"],
+                "name": "Example University",
+                "email": "security@example.edu",
+                "keywords": ["samplekeyword", "notmatched"],
             }
         }
         try:
@@ -94,8 +94,8 @@ class TestFinalizeAlert:
                 with patch("ct_watcher.processor._dispatch_alert") as dispatch_alert:
                     send_email.return_value = EmailSendStatus("skipped", "test")
                     _finalize_alert(
-                        domain="calcentraltiw.evil.example.com",
-                        all_domains=["calcentraltiw.evil.example.com"],
+                        domain="samplekeyword.evil.example.com",
+                        all_domains=["samplekeyword.evil.example.com"],
                         not_before=None,
                         is_known_attacker=False,
                         registrar=None,
@@ -110,14 +110,15 @@ class TestFinalizeAlert:
                         certkit_url=None,
                         sha256=None,
                         serial_number=None,
-                        keyword="berkeley",
-                        keyword_match_domains=["calcentraltiw.evil.example.com"],
-                        matched_keywords=["calcentraltiw"],
+                        keyword="example",
+                        keyword_match_domains=["samplekeyword.evil.example.com"],
+                        matched_keywords=["samplekeyword"],
                     )
 
-            assert send_email.call_args.kwargs["matched_keywords"] == ["calcentraltiw"]
+            assert send_email.call_args.kwargs["matched_keywords"] == ["samplekeyword"]
             alert = dispatch_alert.call_args.args[0]
-            assert alert.matched_keywords == ["calcentraltiw"]
+            assert alert.keyword_matches[0].matched_keywords == ["samplekeyword"]
+            assert alert.keyword_matches[0].target_id == "example"
         finally:
             state.state.keyword_targets = original_targets
 
@@ -201,8 +202,8 @@ class TestFinalizeAlertTargetPrecedence:
             "name": "Example University",
             "email": "security@example.edu",
         }
-        assert alert.keyword == "examkeyword"
-        assert alert.matched_keywords == ["examkeyword"]
+        assert alert.keyword_matches[0].target_id == "examkeyword"
+        assert alert.keyword_matches[0].matched_keywords == ["examkeyword"]
 
     def test_different_orgs_send_one_email_each(self):
         state.state.target_mapping = {"abcde": self.DUO_A}
@@ -617,8 +618,8 @@ class TestPatternKeywordEnrichment:
         ]
         alert = dispatch_alert.call_args.args[0]
         assert alert.target_info["email"] == "duo@example.edu"
-        assert alert.keyword == "examkeyword"
-        assert alert.matched_keywords == ["examkeyword"]
+        assert alert.keyword_matches[0].target_id == "examkeyword"
+        assert alert.keyword_matches[0].matched_keywords == ["examkeyword"]
         assert alert.issuer == "/C=US/O=Test/CN=Test"
 
 

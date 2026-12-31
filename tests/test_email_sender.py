@@ -37,16 +37,16 @@ class TestBuildEmailBody:
             "{IDENTIFIER}\n\nIOCs:\n{IOCS_LIST}",
         ):
             body = _build_email_body(
-                all_domains=["calcentraltiw.evil.example.com"],
+                all_domains=["samplekeyword.evil.example.com"],
                 non_cdn_ips=None,
                 api_ids=[],
-                keyword="berkeley",
-                matched_keywords=["calcentraltiw"],
+                keyword="targetkey",
+                matched_keywords=["samplekeyword"],
             )
 
-        assert "Matched keyword(s): calcentraltiw" in body
-        assert "berkeley" not in body
-        assert "calcentraltiw[.]evil[.]example[.]com" in body
+        assert "Matched keyword(s): samplekeyword" in body
+        assert "targetkey" not in body
+        assert "samplekeyword[.]evil[.]example[.]com" in body
 
     def test_duo_email_remains_unchanged(self):
         with patch.object(state, "email_template", "{IDENTIFIER}"):

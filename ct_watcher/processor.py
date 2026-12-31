@@ -468,16 +468,12 @@ def _dispatch_alert(alert: AlertInfo) -> None:
         send_apprise_alert(alert, extra_urls=watched_apprise)
 
 
-def _finalize_alert(
-    metadata: _AlertMetadata,
-    keyword_matches: List[KeywordTargetMatch] | None = None,
-) -> None:
-    """Resolve targets, send per-target emails, build and dispatch alert."""
-    resolved = _resolve_alert_targets(metadata, keyword_matches)
-    email_delivery = _deliver_alert_emails(metadata, resolved)
-
-    duo_checks = check_duo_hostnames(metadata.api_ids)
-    unknown_duo_ids = [aid for aid in metadata.api_ids if aid not in state.target_mapping]
+def _check_and_log_duo_hostnames(
+    api_ids: List[str],
+) -> tuple[Dict[str, DuoCheckResult], List[str]]:
+    """Check Duo API hostnames, log results, and return checks plus unknown IDs."""
+    duo_checks = check_duo_hostnames(api_ids)
+    unknown_duo_ids = [aid for aid in api_ids if aid not in state.target_mapping]
     for aid, check in duo_checks.items():
         if check.status == "invalid":
             log(
@@ -491,6 +487,17 @@ def _finalize_alert(
                 f"    -> Duo ID {aid}: VALID Duo hostname (unknown target)"
                 f" — {duo_similarweb_url(aid)}"
             )
+    return duo_checks, unknown_duo_ids
+
+
+def _finalize_alert(
+    metadata: _AlertMetadata,
+    keyword_matches: List[KeywordTargetMatch] | None = None,
+) -> None:
+    """Resolve targets, send per-target emails, build and dispatch alert."""
+    resolved = _resolve_alert_targets(metadata, keyword_matches)
+    email_delivery = _deliver_alert_emails(metadata, resolved)
+    duo_checks, unknown_duo_ids = _check_and_log_duo_hostnames(metadata.api_ids)
 
     try:
         reregistered = is_reregistered_after_recorded(metadata.domain, metadata.reg_date)

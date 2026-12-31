@@ -251,7 +251,7 @@ class TestCampaignSubdomainFinalizeAlert:
                 certkit_url=None,
                 sha256=None,
                 serial_number=None,
-                matched_keywords=None,
+                keyword_matches=None,
             )
 
         assert send_email.call_count == 1

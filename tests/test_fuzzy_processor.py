@@ -59,7 +59,7 @@ def _run_finalize(api_ids, mapping, attribution_index=None):
             certkit_url=None,
             sha256=None,
             serial_number=None,
-            matched_keywords=None,
+            keyword_matches=None,
         )
     return send_email, dispatch_alert
 

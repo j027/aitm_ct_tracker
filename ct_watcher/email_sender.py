@@ -56,7 +56,7 @@ def _build_email_body(
     all_domains: List[str],
     non_cdn_ips: Optional[List[str]],
     api_ids: List[str],
-    keyword: Optional[str] = None,
+    keyword_ids: Optional[List[str]] = None,
     matched_keywords: Optional[List[str]] = None,
     fuzzy_attribution: Optional[FuzzyAttribution] = None,
 ) -> str:
@@ -65,7 +65,7 @@ def _build_email_body(
     body = state.email_template.replace("{IOCS_LIST}", iocs_list)
     identifier = build_identifier_text(
         api_ids=api_ids if api_ids else None,
-        keyword=keyword,
+        keyword_ids=keyword_ids,
         matched_keywords=matched_keywords,
         fuzzy_attribution=fuzzy_attribution,
     )
@@ -84,7 +84,7 @@ def send_automated_target_email(
     all_domains: List[str],
     non_cdn_ips: Optional[List[str]],
     target_api_ids: List[str] | None = None,
-    keyword: Optional[str] = None,
+    keyword_target_ids: Optional[List[str]] = None,
     matched_keywords: Optional[List[str]] = None,
     fuzzy_attribution: Optional[FuzzyAttribution] = None,
 ) -> EmailSendStatus:
@@ -96,7 +96,7 @@ def send_automated_target_email(
         all_domains: All domains in the certificate.
         non_cdn_ips: Non-CDN resolved IPs.
         target_api_ids: Duo IDs belonging to this target (empty list = no identifiers).
-        keyword: Keyword for keyword-based targets (None = Duo target).
+        keyword_target_ids: Keyword target IDs belonging to this target.
         matched_keywords: Configured keywords that matched the certificate domains.
         fuzzy_attribution: Fuzzy match evidence and canonical watched-org key.
     """
@@ -120,7 +120,7 @@ def send_automated_target_email(
     if not target_email:
         return EmailSendStatus("skipped", "Skipped: target email missing")
 
-    watch_ids = target_api_ids or [keyword or ""]
+    watch_ids = list(target_api_ids) + list(keyword_target_ids or [])
     if fuzzy_attribution and fuzzy_attribution.watch_key:
         watch_ids = [fuzzy_attribution.watch_key]
     if SMTP_ONLY_WATCHED and not any(aid in state.watched_org_ids for aid in watch_ids):
@@ -131,7 +131,7 @@ def send_automated_target_email(
         all_domains,
         non_cdn_ips,
         target_api_ids,
-        keyword=keyword,
+        keyword_ids=keyword_target_ids,
         matched_keywords=matched_keywords,
         fuzzy_attribution=fuzzy_attribution,
     )

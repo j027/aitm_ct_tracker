@@ -40,7 +40,7 @@ class TestBuildEmailBody:
                 all_domains=["samplekeyword.evil.example.com"],
                 non_cdn_ips=None,
                 api_ids=[],
-                keyword="targetkey",
+                keyword_ids=["targetkey"],
                 matched_keywords=["samplekeyword"],
             )
 
@@ -165,4 +165,39 @@ class TestFuzzyEmail:
 
         assert status.state == "skipped"
         assert "only emailing watched orgs" in status.details
+        smtp_class.assert_not_called()
+
+    def _send_keyword_with_watched_ids(self, watched_ids):
+        with (
+            patch.object(state, "email_template", "{IDENTIFIER}"),
+            patch.object(state, "watched_org_ids", watched_ids),
+            patch("ct_watcher.email_sender.EMAIL_ENABLED", True),
+            patch("ct_watcher.email_sender.SMTP_ENABLED", True),
+            patch("ct_watcher.email_sender.SMTP_ONLY_WATCHED", True),
+            patch("ct_watcher.email_sender.SMTP_USE_STARTTLS", False),
+            patch("ct_watcher.email_sender.SMTP_USE_SSL", False),
+            patch("ct_watcher.email_sender._smtp_ready", return_value=True),
+            patch("ct_watcher.email_sender.smtplib.SMTP") as smtp_class,
+        ):
+            status = send_automated_target_email(
+                target_info=COASTAL,
+                domain="alpha.evil.example.test",
+                all_domains=["alpha.evil.example.test"],
+                non_cdn_ips=[],
+                target_api_ids=[],
+                keyword_target_ids=["alpha", "beta"],
+                matched_keywords=["alpha"],
+            )
+        return status, smtp_class
+
+    def test_smtp_only_watched_checks_all_keyword_target_ids(self):
+        status, smtp_class = self._send_keyword_with_watched_ids({"beta"})
+
+        assert status.state == "sent"
+        smtp_class.assert_called_once()
+
+    def test_smtp_only_watched_rejects_unwatched_keyword_target_ids(self):
+        status, smtp_class = self._send_keyword_with_watched_ids({"gamma"})
+
+        assert status.state == "skipped"
         smtp_class.assert_not_called()

@@ -139,35 +139,35 @@ class TestBuildIdentifierText:
 
     def test_keyword_match(self):
         result = build_identifier_text(
-            keyword="targetkey",
+            keyword_ids=["targetkey"],
             matched_keywords=["samplekeyword"],
         )
         assert "Matched keyword(s): samplekeyword" in result
         assert "targetkey" not in result
 
-    def test_keyword_overrides_api_ids(self):
+    def test_duo_and_keyword_identifiers_are_combined(self):
         result = build_identifier_text(
             api_ids=["deadbeef"],
-            keyword="example",
+            keyword_ids=["example"],
             matched_keywords=["samplekeyword"],
         )
         assert "Matched keyword(s): samplekeyword" in result
-        assert "duosecurity.com" not in result
+        assert "https://api-deadbeef.duosecurity.com" in result
 
     def test_multiple_matched_keywords(self):
         result = build_identifier_text(
-            keyword="morgan",
+            keyword_ids=["morgan"],
             matched_keywords=["morgan", "mailladfmro"],
         )
         assert "Matched keyword(s): morgan, mailladfmro" in result
 
     def test_keyword_requires_matched_keywords(self):
         with pytest.raises(ValueError, match="matched_keywords is required"):
-            build_identifier_text(keyword="legacy-key")
+            build_identifier_text(keyword_ids=["legacy-key"])
 
     def test_keyword_attribution_note(self):
         result = build_identifier_text(
-            keyword="targetkey",
+            keyword_ids=["targetkey"],
             matched_keywords=["samplekeyword"],
         )
         assert "keyword match" in result

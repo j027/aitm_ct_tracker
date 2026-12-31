@@ -260,7 +260,7 @@ def _build_attribution_note(fuzzy_attribution: FuzzyAttribution) -> str:
 
 def build_identifier_text(
     api_ids: List[str] | None = None,
-    keyword: str | None = None,
+    keyword_ids: List[str] | None = None,
     matched_keywords: List[str] | None = None,
     fuzzy_attribution: FuzzyAttribution | None = None,
 ) -> str:
@@ -269,21 +269,25 @@ def build_identifier_text(
     Returns the full ``{IDENTIFIER}`` replacement text — label, value, and
     attribution note — appropriate for the target type.
     """
-    if keyword:
+    blocks = []
+    if keyword_ids:
         if not matched_keywords:
             raise ValueError("matched_keywords is required for keyword alerts")
         keyword_text = ", ".join(matched_keywords)
-        return f"Matched keyword(s): {keyword_text}\n\n{_KEYWORD_ATTRIBUTION_NOTE}"
+        blocks.append(f"Matched keyword(s): {keyword_text}\n\n{_KEYWORD_ATTRIBUTION_NOTE}")
+    elif matched_keywords:
+        raise ValueError("keyword_ids is required when matched_keywords are provided")
     if api_ids:
         duo_urls = [f"https://api-{aid}.duosecurity.com" for aid in api_ids]
         duo_str = "\n".join(duo_urls)
         if fuzzy_attribution:
             note = _build_attribution_note(fuzzy_attribution)
-            return f"Duo API hostname:\n{duo_str}\n\n{note}"
-        return f"Duo API hostname:\n{duo_str}\n\n{_DUO_ATTRIBUTION_NOTE}"
-    if fuzzy_attribution:
-        return _build_attribution_note(fuzzy_attribution)
-    return ""
+            blocks.append(f"Duo API hostname:\n{duo_str}\n\n{note}")
+        else:
+            blocks.append(f"Duo API hostname:\n{duo_str}\n\n{_DUO_ATTRIBUTION_NOTE}")
+    if not keyword_ids and not api_ids and fuzzy_attribution:
+        blocks.append(_build_attribution_note(fuzzy_attribution))
+    return "\n\n".join(blocks)
 
 
 def automated_email_configured() -> bool:

@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from ct_watcher import state
 from ct_watcher.config import MAX_CERT_AGE_SECONDS
 from ct_watcher.email_sender import EmailSendStatus
-from ct_watcher.models import DuoCheckResult
+from ct_watcher.models import DuoCheckResult, KeywordTargetMatch
 from ct_watcher.processor import (
     _build_certkit_url,
     _certificate_id,
@@ -27,6 +27,20 @@ _EMPTY_SHA256 = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B85
 _SERIAL = "0526D195A45A0C210D819B7E85435FF35CC6"
 _VALID_SHA256 = "A6D87DF509F3A01C1329873093ACAD5F4930BCB582B0CCD70790A1195E284BCA"
 _COLON_SEP = ":"  # for constructing colon-separated hex strings in tests
+
+
+def _keyword_match(
+    target_id="examkeyword",
+    target=None,
+    matched_keywords=None,
+    match_domains=None,
+):
+    return KeywordTargetMatch(
+        target_id=target_id,
+        target_info=target or {"name": "Example University", "email": "keyword@example.edu"},
+        matched_keywords=matched_keywords or [target_id],
+        match_domains=match_domains or [f"{target_id}.evil.example.com"],
+    )
 
 
 class TestBuildCertkitUrl:
@@ -110,17 +124,224 @@ class TestFinalizeAlert:
                         certkit_url=None,
                         sha256=None,
                         serial_number=None,
-                        keyword="example",
-                        keyword_match_domains=["samplekeyword.evil.example.com"],
-                        matched_keywords=["samplekeyword"],
+                        keyword_matches=[
+                            KeywordTargetMatch(
+                                target_id="example",
+                                target_info=state.state.keyword_targets["example"],
+                                matched_keywords=["samplekeyword"],
+                                match_domains=["samplekeyword.evil.example.com"],
+                            )
+                        ],
                     )
 
+            assert send_email.call_args.kwargs["keyword_target_ids"] == ["example"]
             assert send_email.call_args.kwargs["matched_keywords"] == ["samplekeyword"]
             alert = dispatch_alert.call_args.args[0]
             assert alert.keyword_matches[0].matched_keywords == ["samplekeyword"]
             assert alert.keyword_matches[0].target_id == "example"
         finally:
             state.state.keyword_targets = original_targets
+
+
+class TestFinalizeAlertMultiKeyword:
+    ALPHA = {
+        "type": "keyword",
+        "name": "Example University",
+        "email": "security@example.edu",
+        "keywords": ["alpha"],
+    }
+    BETA = {
+        "type": "keyword",
+        "name": "Example College",
+        "email": "security@college.example",
+        "keywords": ["beta", "sample"],
+    }
+
+    def setup_method(self):
+        self.original_duo = state.state.target_mapping
+        self.original_keyword = state.state.keyword_targets
+        state.state.target_mapping = {}
+        state.state.keyword_targets = {"alpha": self.ALPHA, "beta": self.BETA}
+
+    def teardown_method(self):
+        state.state.target_mapping = self.original_duo
+        state.state.keyword_targets = self.original_keyword
+
+    def _run(self, keyword_matches, api_ids=None, api_id=None):
+        with (
+            patch("ct_watcher.processor.send_automated_target_email") as send_email,
+            patch("ct_watcher.processor._dispatch_alert") as dispatch_alert,
+            patch("ct_watcher.processor.check_duo_hostnames", return_value={}),
+        ):
+            send_email.return_value = EmailSendStatus("sent", "test")
+            _finalize_alert(
+                domain="alpha.evil.example.com",
+                all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
+                not_before=None,
+                is_known_attacker=False,
+                registrar=None,
+                is_cloudflare=False,
+                nameservers_list=None,
+                all_ips=[],
+                non_cdn_ips=[],
+                confirmed_attacker_ip_matches=[],
+                reg_date=None,
+                api_ids=api_ids or [],
+                api_id=api_id,
+                certkit_url=None,
+                sha256=None,
+                serial_number=None,
+                keyword_matches=keyword_matches,
+            )
+        return send_email, dispatch_alert
+
+    def test_different_keyword_targets_receive_scoped_emails(self):
+        matches = [
+            _keyword_match(
+                target_id="alpha",
+                target=self.ALPHA,
+                matched_keywords=["alpha"],
+                match_domains=["alpha.evil.example.com"],
+            ),
+            _keyword_match(
+                target_id="beta",
+                target=self.BETA,
+                matched_keywords=["beta", "sample"],
+                match_domains=["beta.evil.example.com"],
+            ),
+        ]
+
+        send_email, dispatch_alert = self._run(matches)
+
+        assert send_email.call_count == 2
+        alpha_call, beta_call = send_email.call_args_list
+        assert alpha_call.kwargs["target_info"] == self.ALPHA
+        assert alpha_call.kwargs["keyword_target_ids"] == ["alpha"]
+        assert alpha_call.kwargs["matched_keywords"] == ["alpha"]
+        assert beta_call.kwargs["target_info"] == self.BETA
+        assert beta_call.kwargs["keyword_target_ids"] == ["beta"]
+        assert beta_call.kwargs["matched_keywords"] == ["beta", "sample"]
+
+        alert = dispatch_alert.call_args.args[0]
+        assert [m.target_id for m in alert.keyword_matches] == ["alpha", "beta"]
+        assert alert.target_info == self.ALPHA
+
+    def test_keyword_targets_sharing_email_receive_one_combined_email(self):
+        beta_same_email = dict(self.BETA, email=self.ALPHA["email"])
+        matches = [
+            _keyword_match(
+                target_id="alpha",
+                target=self.ALPHA,
+                matched_keywords=["alpha"],
+                match_domains=["alpha.evil.example.com"],
+            ),
+            _keyword_match(
+                target_id="beta",
+                target=beta_same_email,
+                matched_keywords=["beta", "sample"],
+                match_domains=["beta.evil.example.com"],
+            ),
+        ]
+
+        send_email, _ = self._run(matches)
+
+        assert send_email.call_count == 1
+        call = send_email.call_args
+        assert call.kwargs["target_info"]["email"] == "security@example.edu"
+        assert call.kwargs["keyword_target_ids"] == ["alpha", "beta"]
+        assert call.kwargs["matched_keywords"] == ["alpha", "beta", "sample"]
+
+    def test_duo_and_keyword_target_sharing_email_are_combined(self):
+        duo_target = {"name": "Example University", "email": "security@example.edu"}
+        alpha_same_email = dict(self.ALPHA, email=duo_target["email"])
+        state.state.target_mapping = {"abcde": duo_target}
+        matches = [
+            _keyword_match(
+                target_id="alpha",
+                target=alpha_same_email,
+                matched_keywords=["alpha"],
+                match_domains=["alpha.evil.example.com"],
+            ),
+            _keyword_match(
+                target_id="beta",
+                target=self.BETA,
+                matched_keywords=["beta"],
+                match_domains=["beta.evil.example.com"],
+            ),
+        ]
+
+        send_email, _ = self._run(matches, api_ids=["abcde"], api_id="abcde")
+
+        assert send_email.call_count == 2
+        combined_call, beta_call = send_email.call_args_list
+        assert combined_call.kwargs["target_api_ids"] == ["abcde"]
+        assert combined_call.kwargs["keyword_target_ids"] == ["alpha"]
+        assert combined_call.kwargs["matched_keywords"] == ["alpha"]
+        assert beta_call.kwargs["target_api_ids"] == []
+        assert beta_call.kwargs["keyword_target_ids"] == ["beta"]
+
+    def test_all_keyword_targets_are_recorded_in_attribution_index(self):
+        matches = [
+            _keyword_match(target_id="alpha", target=self.ALPHA),
+            _keyword_match(target_id="beta", target=self.BETA),
+        ]
+        with (
+            patch.object(
+                state.state.attribution_index, "record_attributed_alert"
+            ) as record_attributed,
+            patch.object(
+                state.state.attribution_index, "record_snapshot_attribution"
+            ) as record_snapshot,
+        ):
+            send_email, _ = self._run(matches)
+
+        assert send_email.call_count == 2
+        recorded = [call.kwargs["target_info"]["name"] for call in record_attributed.call_args_list]
+        assert recorded == ["Example University", "Example College"]
+        assert record_snapshot.call_count == 1
+
+    def test_watched_routing_checks_every_keyword_target(self):
+        original_watched = state.state.watched_org_ids
+        state.state.watched_org_ids = {"beta"}
+        matches = [
+            _keyword_match(target_id="alpha", target=self.ALPHA),
+            _keyword_match(target_id="beta", target=self.BETA),
+        ]
+        try:
+            with (
+                patch("ct_watcher.processor.send_automated_target_email") as send_email,
+                patch("ct_watcher.processor.check_duo_hostnames", return_value={}),
+                patch("ct_watcher.processor.log_alert_to_csv"),
+                patch("ct_watcher.processor.send_discord_alert") as send_discord,
+                patch("ct_watcher.processor.DISCORD_WEBHOOK", "primary"),
+                patch("ct_watcher.processor.DISCORD_WEBHOOK_WATCHED", "watched"),
+                patch("ct_watcher.processor.APPRISE_URLS", None),
+                patch("ct_watcher.processor.APPRISE_URLS_WATCHED", None),
+            ):
+                send_email.return_value = EmailSendStatus("sent", "test")
+                _finalize_alert(
+                    domain="alpha.evil.example.com",
+                    all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
+                    not_before=None,
+                    is_known_attacker=False,
+                    registrar=None,
+                    is_cloudflare=False,
+                    nameservers_list=None,
+                    all_ips=[],
+                    non_cdn_ips=[],
+                    confirmed_attacker_ip_matches=[],
+                    reg_date=None,
+                    api_ids=[],
+                    api_id=None,
+                    certkit_url=None,
+                    sha256=None,
+                    serial_number=None,
+                    keyword_matches=matches,
+                )
+        finally:
+            state.state.watched_org_ids = original_watched
+
+        assert send_discord.call_args.kwargs["extra_webhook_url"] == "watched"
 
 
 class TestFinalizeAlertTargetPrecedence:
@@ -141,7 +362,7 @@ class TestFinalizeAlertTargetPrecedence:
         state.state.target_mapping = self.original_duo
         state.state.keyword_targets = self.original_keyword
 
-    def _run(self, *, api_ids, api_id, keyword=None, matched_keywords=None):
+    def _run(self, *, api_ids, api_id, keyword_matches=None):
         with (
             patch("ct_watcher.processor.send_automated_target_email") as send_email,
             patch("ct_watcher.processor._dispatch_alert") as dispatch_alert,
@@ -165,9 +386,7 @@ class TestFinalizeAlertTargetPrecedence:
                 certkit_url=None,
                 sha256=None,
                 serial_number=None,
-                matched_keywords=matched_keywords,
-                keyword=keyword,
-                keyword_match_domains=["examkeyword.evil.example.com"] if keyword else None,
+                keyword_matches=keyword_matches,
             )
         return send_email, dispatch_alert
 
@@ -187,15 +406,15 @@ class TestFinalizeAlertTargetPrecedence:
         send_email, dispatch_alert = self._run(
             api_ids=["abcde"],
             api_id="abcde",
-            keyword="examkeyword",
-            matched_keywords=["examkeyword"],
+            keyword_matches=[_keyword_match(target=state.state.keyword_targets["examkeyword"])],
         )
 
         assert send_email.call_count == 1
         call = send_email.call_args
         assert call.kwargs["target_info"]["email"] == "security@example.edu"
         assert call.kwargs["target_api_ids"] == ["abcde"]
-        assert call.kwargs.get("keyword") is None
+        assert call.kwargs["keyword_target_ids"] == ["examkeyword"]
+        assert call.kwargs["matched_keywords"] == ["examkeyword"]
 
         alert = dispatch_alert.call_args.args[0]
         assert alert.target_info == {
@@ -212,19 +431,18 @@ class TestFinalizeAlertTargetPrecedence:
         send_email, dispatch_alert = self._run(
             api_ids=["abcde"],
             api_id="abcde",
-            keyword="examkeyword",
-            matched_keywords=["examkeyword"],
+            keyword_matches=[_keyword_match(target=self.KEYWORD_A)],
         )
 
         assert send_email.call_count == 2
         duo_call, keyword_call = send_email.call_args_list
         assert duo_call.kwargs["target_info"] == self.DUO_A
         assert duo_call.kwargs["target_api_ids"] == ["abcde"]
-        assert duo_call.kwargs.get("keyword") is None
+        assert duo_call.kwargs["keyword_target_ids"] == []
 
         assert keyword_call.kwargs["target_info"] == self.KEYWORD_A
         assert keyword_call.kwargs["target_api_ids"] == []
-        assert keyword_call.kwargs["keyword"] == "examkeyword"
+        assert keyword_call.kwargs["keyword_target_ids"] == ["examkeyword"]
         assert keyword_call.kwargs["matched_keywords"] == ["examkeyword"]
 
         alert = dispatch_alert.call_args.args[0]
@@ -237,15 +455,14 @@ class TestFinalizeAlertTargetPrecedence:
         send_email, dispatch_alert = self._run(
             api_ids=["abcde"],
             api_id="abcde",
-            keyword="examkeyword",
-            matched_keywords=["examkeyword"],
+            keyword_matches=[_keyword_match(target=self.KEYWORD_A)],
         )
 
         assert send_email.call_count == 1
         call = send_email.call_args
         assert call.kwargs["target_info"] == self.KEYWORD_A
         assert call.kwargs["target_api_ids"] == []
-        assert call.kwargs["keyword"] == "examkeyword"
+        assert call.kwargs["keyword_target_ids"] == ["examkeyword"]
 
         alert = dispatch_alert.call_args.args[0]
         assert alert.target_info == self.KEYWORD_A
@@ -260,8 +477,7 @@ class TestFinalizeAlertTargetPrecedence:
         send_email, dispatch_alert = self._run(
             api_ids=["abcde", "fghij"],
             api_id="abcde",
-            keyword="examkeyword",
-            matched_keywords=["examkeyword"],
+            keyword_matches=[_keyword_match(target=self.KEYWORD_A)],
         )
 
         assert send_email.call_count == 3
@@ -329,7 +545,7 @@ class TestFinalizeAlertDuoCheck:
                 certkit_url=None,
                 sha256=None,
                 serial_number=None,
-                matched_keywords=None,
+                keyword_matches=None,
             )
 
         check_duo.assert_called_once_with(["abcde"])
@@ -375,7 +591,7 @@ class TestFinalizeAlertDuoCheck:
                     certkit_url=None,
                     sha256=None,
                     serial_number=None,
-                    matched_keywords=None,
+                    keyword_matches=None,
                 )
 
             alert = dispatch_alert.call_args.args[0]
@@ -594,9 +810,11 @@ class TestPatternKeywordEnrichment:
         handler.assert_called_once()
         kwargs = handler.call_args.kwargs
         assert kwargs["api_ids"] == ["abcde"]
-        assert kwargs["keyword"] == "examkeyword"
-        assert kwargs["keyword_match_domains"] == ["examkeyword.evil.example.com"]
-        assert kwargs["matched_keywords"] == ["examkeyword"]
+        matches = kwargs["keyword_matches"]
+        assert len(matches) == 1
+        assert matches[0].target_id == "examkeyword"
+        assert matches[0].match_domains == ["examkeyword.evil.example.com"]
+        assert matches[0].matched_keywords == ["examkeyword"]
 
     def test_pattern_match_emails_duo_and_keyword_orgs(self):
         with (
@@ -934,7 +1152,7 @@ class TestKeywordExclusionsInProcessing:
             serial="MIXED_KEYWORD",
         )
         assert keyword_match.call_count == 1
-        assert keyword_match.call_args.args[5] == ["acme.evil.com"]
+        assert keyword_match.call_args.args[3][0].match_domains == ["acme.evil.com"]
 
     def test_exclusion_does_not_block_duo_pattern_detection(self):
         _, pattern_match, keyword_match = self._run(

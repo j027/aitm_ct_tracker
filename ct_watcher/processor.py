@@ -6,7 +6,8 @@ import asyncio
 import json
 import time
 import traceback
-from typing import Dict, List
+from dataclasses import dataclass, field
+from typing import Any, Dict, List
 
 from .attribution import resolve_fuzzy_attribution
 from .config import (
@@ -59,6 +60,40 @@ from .utils import (
 # serial number (after its ~4-5 minute indexing delay). Detect and
 # skip the bogus value, falling through to the serial-based URL.
 _EMPTY_SHA256 = "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+
+
+@dataclass
+class _EmailRecipient:
+    target_info: Dict[str, Any]
+    target_api_ids: List[str] = field(default_factory=list)
+    keyword_matches: List[KeywordTargetMatch] = field(default_factory=list)
+
+
+def _ordered_unique(values):
+    result = []
+    seen = set()
+    for value in values:
+        if value not in seen:
+            seen.add(value)
+            result.append(value)
+    return result
+
+
+def _build_keyword_match(
+    target_id: str,
+    target_info: Dict[str, Any],
+    match_domains: List[str],
+) -> KeywordTargetMatch:
+    matched_keywords = find_matching_keywords(
+        match_domains,
+        target_info.get("keywords", [target_id]),
+    )
+    return KeywordTargetMatch(
+        target_id=target_id,
+        target_info=target_info,
+        matched_keywords=matched_keywords,
+        match_domains=list(match_domains),
+    )
 
 
 def _build_certkit_url(sha256: str | None, serial_number: str | None) -> str | None:
@@ -139,14 +174,12 @@ def _dispatch_alert(alert: AlertInfo) -> None:
 
     # Determine watched org channels. Fuzzy matches use the canonical target
     # key rather than the mangled observed ID.
-    primary_id = None
     if alert.fuzzy_attribution and alert.fuzzy_attribution.watch_key:
-        primary_id = alert.fuzzy_attribution.watch_key
-    elif alert.api_ids:
-        primary_id = alert.api_ids[0]
-    if primary_id is None and alert.keyword_matches:
-        primary_id = alert.keyword_matches[0].target_id
-    is_watched = primary_id is not None and primary_id in state.watched_org_ids
+        watched_ids = {alert.fuzzy_attribution.watch_key}
+    else:
+        watched_ids = set(alert.api_ids)
+        watched_ids.update(match.target_id for match in alert.keyword_matches)
+    is_watched = any(target_id in state.watched_org_ids for target_id in watched_ids)
     watched_discord = DISCORD_WEBHOOK_WATCHED if is_watched else None
     watched_apprise = None
     if is_watched and APPRISE_URLS_WATCHED:
@@ -178,9 +211,7 @@ def _finalize_alert(
     certkit_url: str | None,
     sha256: str | None,
     serial_number: str | None,
-    matched_keywords: List[str] | None,
-    keyword: str | None = None,
-    keyword_match_domains: List[str] | None = None,
+    keyword_matches: List[KeywordTargetMatch] | None = None,
     issuer: str | None = None,
 ) -> None:
     """Resolve targets, send per-target emails, build and dispatch alert.
@@ -189,24 +220,7 @@ def _finalize_alert(
     ``_handle_keyword_match`` after their handler-specific detection logic
     is complete.
     """
-    # Resolve targets. Duo is the preferred primary target, but a keyword
-    # match can point at a different organization; email each distinct target
-    # once so mixed Duo/keyword campaigns reach every affected org.
-    keyword_target = state.keyword_targets.get(keyword) if keyword else None
-    keyword_matches = []
-    if keyword:
-        if keyword_target is None:
-            raise ValueError(f"Keyword target '{keyword}' is not configured")
-        if matched_keywords is None or keyword_match_domains is None:
-            raise ValueError("matched_keywords and keyword_match_domains are required")
-        keyword_matches = [
-            KeywordTargetMatch(
-                target_id=keyword,
-                target_info=keyword_target,
-                matched_keywords=list(matched_keywords),
-                match_domains=list(keyword_match_domains),
-            )
-        ]
+    keyword_matches = list(keyword_matches or [])
 
     primary_duo_id = None
     if api_id and api_id in state.target_mapping:
@@ -223,20 +237,10 @@ def _finalize_alert(
     ordered_duo_ids.extend(
         aid for aid in api_ids if aid != primary_duo_id and aid in state.target_mapping
     )
-
-    duo_targets = []
-    seen_duo_emails = set()
-    for aid in ordered_duo_ids:
-        ti = state.target_mapping[aid]
-        target_email = (ti.get("email") or "").strip()
-        if target_email and target_email in seen_duo_emails:
-            continue
-        duo_targets.append((aid, ti))
-        if target_email:
-            seen_duo_emails.add(target_email)
+    duo_targets = [(aid, state.target_mapping[aid]) for aid in ordered_duo_ids]
 
     fuzzy_attribution = None
-    if not duo_targets and not keyword_target:
+    if not duo_targets and not keyword_matches:
         fuzzy_attribution = resolve_fuzzy_attribution(
             api_ids,
             all_domains,
@@ -245,7 +249,9 @@ def _finalize_alert(
             state.attribution_index,
         )
 
-    target_info = duo_targets[0][1] if duo_targets else keyword_target
+    target_info = duo_targets[0][1] if duo_targets else None
+    if target_info is None and keyword_matches:
+        target_info = keyword_matches[0].target_info
     if (
         target_info is None
         and fuzzy_attribution is not None
@@ -253,44 +259,46 @@ def _finalize_alert(
     ):
         target_info = fuzzy_attribution.target_info
 
-    # Send emails — one per distinct target email. Duo targets are sent first;
-    # the keyword target is an additional recipient only if its email differs.
-    email_results = []
-    sent_emails = set()
+    recipients = []
+    recipients_by_email = {}
+
+    def recipient_for(ti):
+        email = (ti.get("email") or "").strip().lower()
+        if email and email in recipients_by_email:
+            return recipients_by_email[email]
+        recipient = _EmailRecipient(target_info=ti)
+        recipients.append(recipient)
+        if email:
+            recipients_by_email[email] = recipient
+        return recipient
 
     for aid, ti in duo_targets:
-        target_email = (ti.get("email") or "").strip()
-        if target_email and target_email in sent_emails:
-            continue
-        ti_ids = ids_for_target(api_ids, target_email, state.target_mapping)
+        recipient = recipient_for(ti)
+        recipient.target_api_ids.append(aid)
+    for match in keyword_matches:
+        recipient = recipient_for(match.target_info)
+        recipient.keyword_matches.append(match)
+
+    # Send emails — one per distinct recipient, combining Duo and keyword
+    # identifiers when both point at the same organization.
+    email_results = []
+    for recipient in recipients:
+        keyword_ids = _ordered_unique(match.target_id for match in recipient.keyword_matches)
+        matched_keywords = _ordered_unique(
+            keyword for match in recipient.keyword_matches for keyword in match.matched_keywords
+        )
         status = send_automated_target_email(
-            target_info=ti,
+            target_info=recipient.target_info,
             domain=domain,
             all_domains=all_domains,
             non_cdn_ips=non_cdn_ips,
-            target_api_ids=ti_ids,
+            target_api_ids=recipient.target_api_ids,
+            keyword_target_ids=keyword_ids,
+            matched_keywords=matched_keywords,
         )
-        email_results.append((ti["name"], status))
-        if target_email:
-            sent_emails.add(target_email)
+        email_results.append((recipient.target_info["name"], status))
 
-    if keyword_target:
-        target_email = (keyword_target.get("email") or "").strip()
-        if not target_email or target_email not in sent_emails:
-            status = send_automated_target_email(
-                target_info=keyword_target,
-                domain=domain,
-                all_domains=all_domains,
-                non_cdn_ips=non_cdn_ips,
-                target_api_ids=[],
-                keyword=keyword,
-                matched_keywords=matched_keywords,
-            )
-            email_results.append((keyword_target["name"], status))
-            if target_email:
-                sent_emails.add(target_email)
-
-    if not duo_targets and not keyword_target:
+    if not recipients:
         if fuzzy_attribution is not None and fuzzy_attribution.confidence == "high":
             status = send_automated_target_email(
                 target_info=target_info,
@@ -386,11 +394,8 @@ def _finalize_alert(
         target_email = (ti.get("email") or "").strip()
         resolved_ids = ids_for_target(api_ids, target_email, state.target_mapping)
         resolved_targets.append((ti, resolved_ids))
-    if keyword_target:
-        resolved_emails = {(ti.get("email") or "").strip().lower() for ti, _ in resolved_targets}
-        keyword_email = (keyword_target.get("email") or "").strip().lower()
-        if keyword_email not in resolved_emails:
-            resolved_targets.append((keyword_target, []))
+    for match in keyword_matches:
+        resolved_targets.append((match.target_info, []))
     if (
         fuzzy_attribution is not None
         and fuzzy_attribution.confidence == "high"
@@ -430,9 +435,7 @@ def _handle_known_attacker(
     sha256: str | None = None,
     serial_number: str | None = None,
     api_ids: List[str] | None = None,
-    keyword: str | None = None,
-    keyword_match_domains: List[str] | None = None,
-    matched_keywords: List[str] | None = None,
+    keyword_matches: List[KeywordTargetMatch] | None = None,
     issuer: str | None = None,
 ) -> bool:
     """Handle known attacker domain detection. Returns True if alert was sent."""
@@ -487,9 +490,7 @@ def _handle_known_attacker(
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        keyword=keyword,
-        keyword_match_domains=keyword_match_domains,
-        matched_keywords=matched_keywords,
+        keyword_matches=keyword_matches,
     )
     return True
 
@@ -503,9 +504,7 @@ def _handle_pattern_match(
     sha256: str | None = None,
     serial_number: str | None = None,
     api_ids: List[str] | None = None,
-    keyword: str | None = None,
-    keyword_match_domains: List[str] | None = None,
-    matched_keywords: List[str] | None = None,
+    keyword_matches: List[KeywordTargetMatch] | None = None,
     issuer: str | None = None,
 ) -> bool:
     """Handle pattern match detection. Returns True if alert was sent."""
@@ -595,24 +594,19 @@ def _handle_pattern_match(
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        matched_keywords=matched_keywords,
-        keyword=keyword,
-        keyword_match_domains=keyword_match_domains,
+        keyword_matches=keyword_matches,
     )
     return True
 
 
 def _handle_keyword_match(
-    domain: str,
     all_domains: List[str],
     cert_id: str,
     not_before: float | None,
-    keyword: str,
-    keyword_match_domains: List[str],
+    keyword_matches: List[KeywordTargetMatch],
     certkit_url: str | None = None,
     sha256: str | None = None,
     serial_number: str | None = None,
-    matched_keywords: List[str] | None = None,
     issuer: str | None = None,
 ) -> bool:
     """Handle keyword-only match (no known attacker, no Duo pattern).
@@ -620,36 +614,51 @@ def _handle_keyword_match(
     Only alerts when a confirmed attacker IP match is found, to keep
     false positives under control for targets that don't use Duo.
     """
-    target_info = state.keyword_targets.get(keyword)
-    if not target_info:
-        log(f"[~] Skipping keyword '{keyword}' (not in keyword_targets)")
+    if not keyword_matches:
         return False
 
-    log(f"[+] Potential keyword match: {domain} ({keyword} -> {target_info['name']})")
+    candidate_domains = _ordered_unique(
+        domain for match in keyword_matches for domain in match.match_domains
+    )
+    target_names = ", ".join(
+        f"{match.target_id} -> {match.target_info['name']}" for match in keyword_matches
+    )
+    log(f"[+] Potential keyword match: {target_names}")
 
-    is_cloudflare, nameservers_list = get_nameservers(domain)
-    registrar, reg_date = get_domain_info(domain)
-    all_ips, non_cdn_ips = resolve_and_classify(domain)
-    confirmed_attacker_ip_matches = sorted(ip for ip in all_ips if ip in state.known_attacker_ips)
+    resolved = None
+    for candidate_domain in candidate_domains:
+        all_ips, non_cdn_ips = resolve_and_classify(candidate_domain)
+        confirmed_attacker_ip_matches = sorted(
+            ip for ip in all_ips if ip in state.known_attacker_ips
+        )
+        if confirmed_attacker_ip_matches:
+            resolved = (
+                candidate_domain,
+                all_ips,
+                non_cdn_ips,
+                confirmed_attacker_ip_matches,
+            )
+            break
 
-    has_confirmed_attacker_ip = bool(confirmed_attacker_ip_matches)
-
-    if not has_confirmed_attacker_ip:
-        cf_tag = "CF" if is_cloudflare else "Non-CF"
+    if resolved is None:
         log(
-            f"[~] Skipping {domain} ({keyword} -> {target_info['name']})"
-            f" — low confidence ({cf_tag}, no attacker IP match,"
+            f"[~] Skipping keyword match ({target_names})"
+            f" — low confidence (no attacker IP match,"
             f" {len(all_domains)} domain(s) in cert)"
         )
         return False
+
+    domain, all_ips, non_cdn_ips, confirmed_attacker_ip_matches = resolved
 
     if not _claim_certificate(cert_id):
         log(f"[~] Skipping {domain} (certificate already alerted)")
         return False
 
+    is_cloudflare, nameservers_list = get_nameservers(domain)
+    registrar, reg_date = get_domain_info(domain)
     track_resolved_ips(all_ips, non_cdn_ips, domain)
     log(
-        f"[!] ALERT [KEYWORD]: {domain} ({keyword} -> {target_info['name']})"
+        f"[!] ALERT [KEYWORD]: {domain} ({target_names})"
         f" — escalated via attacker IP match:"
         f" {', '.join(confirmed_attacker_ip_matches)}"
     )
@@ -672,9 +681,7 @@ def _handle_keyword_match(
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        keyword=keyword,
-        keyword_match_domains=keyword_match_domains,
-        matched_keywords=matched_keywords,
+        keyword_matches=keyword_matches,
     )
     return True
 
@@ -789,20 +796,13 @@ def process_message(message_str: str) -> None:
             # If any known-attacker domain also matched a keyword, enrich
             # the alert so target_info is populated correctly.
             first_domain = known_attacker_domains[0]
-            ka_keyword = None
-            ka_kw_domains = None
-            ka_matched_keywords = None
+            ka_keyword_matches = []
             for kw_id, kw_domains in keyword_matches.items():
                 safe = [d.strip().lower() for d in known_attacker_domains]
                 matching = [d for d in kw_domains if d in safe]
                 if matching:
-                    ka_keyword = kw_id
-                    ka_kw_domains = matching
                     target = state.keyword_targets[kw_id]
-                    ka_matched_keywords = find_matching_keywords(
-                        matching,
-                        target.get("keywords", [kw_id]),
-                    )
+                    ka_keyword_matches = [_build_keyword_match(kw_id, target, matching)]
                     break
             _handle_known_attacker(
                 first_domain,
@@ -813,28 +813,21 @@ def process_message(message_str: str) -> None:
                 sha256,
                 serial_number,
                 api_ids=all_api_ids,
-                keyword=ka_keyword,
-                keyword_match_domains=ka_kw_domains,
-                matched_keywords=ka_matched_keywords,
+                keyword_matches=ka_keyword_matches,
                 issuer=issuer,
             )
         elif matched_patterns:
             # A pattern match can also carry a keyword for a different
             # organization (attackers sometimes mix Duo IDs and keywords).
             # Pass the first keyword match through so both targets are emailed.
-            kw_id = None
-            kw_domains = None
-            kw_matched_keywords = None
+            pattern_keyword_matches = []
             for candidate_id, candidate_domains in keyword_matches.items():
                 if candidate_id not in state.keyword_targets:
                     continue
-                kw_id = candidate_id
-                kw_domains = candidate_domains
                 target = state.keyword_targets[candidate_id]
-                kw_matched_keywords = find_matching_keywords(
-                    candidate_domains,
-                    target.get("keywords", [candidate_id]),
-                )
+                pattern_keyword_matches = [
+                    _build_keyword_match(candidate_id, target, candidate_domains)
+                ]
                 break
             _handle_pattern_match(
                 list(matched_patterns.values())[0],
@@ -845,9 +838,7 @@ def process_message(message_str: str) -> None:
                 sha256,
                 serial_number,
                 api_ids=all_api_ids,
-                keyword=kw_id,
-                keyword_match_domains=kw_domains,
-                matched_keywords=kw_matched_keywords,
+                keyword_matches=pattern_keyword_matches,
                 issuer=issuer,
             )
         elif keyword_matches:
@@ -861,21 +852,15 @@ def process_message(message_str: str) -> None:
                     continue
                 seen_kw.add(kw_id)
                 target = state.keyword_targets[kw_id]
-                kw_matched_keywords = find_matching_keywords(
-                    kw_domains,
-                    target.get("keywords", [kw_id]),
-                )
+                match = _build_keyword_match(kw_id, target, kw_domains)
                 _handle_keyword_match(
-                    kw_domains[0],
                     all_domains,
                     cert_id,
                     not_before,
-                    kw_id,
-                    kw_domains,
+                    [match],
                     certkit_url,
                     sha256,
                     serial_number,
-                    matched_keywords=kw_matched_keywords,
                     issuer=issuer,
                 )
 

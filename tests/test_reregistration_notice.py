@@ -55,7 +55,7 @@ def test_finalize_alert_sets_reregistered_flag(monkeypatch):
         certkit_url=None,
         sha256=None,
         serial_number=None,
-        matched_keywords=None,
+        keyword_matches=None,
     )
 
     assert len(captured) == 1
@@ -94,7 +94,7 @@ def test_bad_csv_registration_date_still_sends_alert(tmp_path, monkeypatch):
         certkit_url=None,
         sha256=None,
         serial_number=None,
-        matched_keywords=None,
+        keyword_matches=None,
     )
 
     assert len(captured) == 1

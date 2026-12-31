@@ -841,6 +841,159 @@ class TestPatternKeywordEnrichment:
         assert alert.issuer == "/C=US/O=Test/CN=Test"
 
 
+class TestMultipleKeywordTargetsEndToEnd:
+    DUO = {"name": "Example University", "email": "duo@example.edu"}
+    ALPHA = {
+        "type": "keyword",
+        "name": "Example University",
+        "email": "security@example.edu",
+        "keywords": ["alpha"],
+    }
+    BETA = {
+        "type": "keyword",
+        "name": "Example College",
+        "email": "security@college.example",
+        "keywords": ["beta", "sample"],
+    }
+
+    def setup_method(self):
+        self.original_duo = state.state.target_mapping
+        self.original_keyword = state.state.keyword_targets
+        self.original_known_domains = state.state.known_attacker_domains
+        self.original_known_ips = state.state.known_attacker_ips
+        state.state.target_mapping = {}
+        state.state.keyword_targets = {"alpha": self.ALPHA, "beta": self.BETA}
+        state.state.known_attacker_domains = set()
+        state.state.known_attacker_ips = set()
+        state.state.clear_alerted_certificates()
+        state.state.total_alerts_count = 0
+
+    def teardown_method(self):
+        state.state.target_mapping = self.original_duo
+        state.state.keyword_targets = self.original_keyword
+        state.state.known_attacker_domains = self.original_known_domains
+        state.state.known_attacker_ips = self.original_known_ips
+        state.state.clear_alerted_certificates()
+
+    @staticmethod
+    def _message(all_domains, serial):
+        leaf_cert = {
+            "all_domains": all_domains,
+            "issuer": {"aggregated": "/C=US/O=Test/CN=Test"},
+            "serial_number": serial,
+            "not_before": time.time(),
+        }
+        return json.dumps({"message_type": "certificate_update", "data": {"leaf_cert": leaf_cert}})
+
+    def test_duo_pattern_alert_includes_every_matching_keyword_target(self):
+        state.state.target_mapping = {"abcde": self.DUO}
+
+        with (
+            patch("ct_watcher.processor.get_nameservers", return_value=(False, [])),
+            patch("ct_watcher.processor.get_domain_info", return_value=(None, None)),
+            patch("ct_watcher.processor.resolve_and_classify", return_value=([], [])),
+            patch("ct_watcher.processor.track_resolved_ips"),
+            patch("ct_watcher.processor.check_duo_hostnames", return_value={}),
+            patch("ct_watcher.processor.send_automated_target_email") as send_email,
+            patch("ct_watcher.processor._dispatch_alert") as dispatch_alert,
+        ):
+            send_email.return_value = EmailSendStatus("sent", "test")
+            process_message(
+                self._message(
+                    [
+                        "api-abcde.evil.example.com",
+                        "alpha.evil.example.com",
+                        "beta.evil.example.com",
+                    ],
+                    "PATTERN_MULTI",
+                )
+            )
+
+        assert send_email.call_count == 3
+        assert [call.kwargs["target_info"]["email"] for call in send_email.call_args_list] == [
+            "duo@example.edu",
+            "security@example.edu",
+            "security@college.example",
+        ]
+        assert dispatch_alert.call_count == 1
+        alert = dispatch_alert.call_args.args[0]
+        assert alert.api_ids == ["abcde"]
+        assert [match.target_id for match in alert.keyword_matches] == ["alpha", "beta"]
+
+    def test_known_attacker_alert_includes_every_matching_keyword_target(self):
+        state.state.known_attacker_domains = {"evil-known.test"}
+
+        with (
+            patch("ct_watcher.processor.get_nameservers", return_value=(False, [])),
+            patch("ct_watcher.processor.get_domain_info", return_value=(None, None)),
+            patch(
+                "ct_watcher.processor.get_attacker_ips_for_domain",
+                return_value=([], []),
+            ),
+            patch("ct_watcher.processor.check_duo_hostnames", return_value={}),
+            patch("ct_watcher.processor.send_automated_target_email") as send_email,
+            patch("ct_watcher.processor._dispatch_alert") as dispatch_alert,
+        ):
+            send_email.return_value = EmailSendStatus("sent", "test")
+            process_message(
+                self._message(
+                    [
+                        "host.evil-known.test",
+                        "alpha.evil.example.com",
+                        "beta.evil.example.com",
+                    ],
+                    "KNOWN_MULTI",
+                )
+            )
+
+        assert send_email.call_count == 2
+        assert dispatch_alert.call_count == 1
+        alert = dispatch_alert.call_args.args[0]
+        assert alert.is_known_attacker is True
+        assert [match.target_id for match in alert.keyword_matches] == ["alpha", "beta"]
+
+    def test_keyword_only_alert_resolves_once_claims_once_and_sends_all_targets(self):
+        state.state.known_attacker_ips = {"1.2.3.4"}
+
+        def resolve(domain):
+            if domain.startswith("beta."):
+                return ["1.2.3.4"], ["1.2.3.4"]
+            return [], []
+
+        message = self._message(
+            ["alpha.evil.example.com", "beta.evil.example.com"],
+            "KEYWORD_ONLY_MULTI",
+        )
+        with (
+            patch("ct_watcher.processor.resolve_and_classify", side_effect=resolve) as resolve_ip,
+            patch("ct_watcher.processor.get_nameservers", return_value=(False, [])),
+            patch("ct_watcher.processor.get_domain_info", return_value=(None, None)),
+            patch("ct_watcher.processor.track_resolved_ips") as track_ip,
+            patch("ct_watcher.processor.check_duo_hostnames", return_value={}),
+            patch("ct_watcher.processor.send_automated_target_email") as send_email,
+            patch("ct_watcher.processor._dispatch_alert") as dispatch_alert,
+        ):
+            send_email.return_value = EmailSendStatus("sent", "test")
+            process_message(message)
+            process_message(message)
+
+        assert [call.args[0] for call in resolve_ip.call_args_list] == [
+            "alpha.evil.example.com",
+            "beta.evil.example.com",
+        ]
+        track_ip.assert_called_once_with(["1.2.3.4"], ["1.2.3.4"], "beta.evil.example.com")
+        assert send_email.call_count == 2
+        assert [call.kwargs["keyword_target_ids"] for call in send_email.call_args_list] == [
+            ["alpha"],
+            ["beta"],
+        ]
+        assert dispatch_alert.call_count == 1
+        alert = dispatch_alert.call_args.args[0]
+        assert alert.domain == "beta.evil.example.com"
+        assert [match.target_id for match in alert.keyword_matches] == ["alpha", "beta"]
+        assert state.state.total_alerts_count == 1
+
+
 class TestCertificateAgeGuard:
     NOW = 1_700_000_000.0
 

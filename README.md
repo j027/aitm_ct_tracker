@@ -55,6 +55,7 @@ Monitors certificate transparency logs for AitM phishing infrastructure. Tracks 
 - `type` must be `"keyword"` (Duo entries don't need this field — backwards compatible).
 - `keywords` is a list of strings to match as substrings within subdomain parts (case-insensitive). If omitted, the JSON key itself is used as the keyword.
 - `exclude_domains` is an optional list of domain suffixes whose keyword matches should be ignored. It only affects keyword matching; Duo ID/pattern detection and known-attacker detection are unaffected. `example.edu` matches `example.edu` and `*.example.edu`, but not `notexample.edu` or `example.edu.evil.com`.
+- If a certificate matches multiple Duo or keyword targets, one alert is emitted containing all matches. Each distinct recipient receives one email covering their own matches; targets sharing an email address are combined into one email.
 
 ## Usage
 1. Clone the repository and navigate to the project directory.

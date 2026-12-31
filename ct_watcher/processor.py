@@ -746,7 +746,7 @@ def process_message(message_str: str) -> None:
         # First pass: collect Duo api-IDs, known attacker domains, and keyword matches
         known_attacker_domains = []
         matched_patterns = {}
-        keyword_matches: Dict[str, list] = {}
+        keyword_scan: Dict[str, list] = {}
 
         for d in all_domains:
             try:
@@ -772,8 +772,16 @@ def process_message(message_str: str) -> None:
         # ones — so we can enrich the known-attacker alert with the correct
         # target info even when no Duo ID is present).
         if state.keyword_targets:
-            keyword_matches = match_keyword_targets(all_domains, state.keyword_targets)
+            keyword_scan = match_keyword_targets(all_domains, state.keyword_targets)
 
+        keyword_matches = [
+            _build_keyword_match(
+                target_id,
+                state.keyword_targets[target_id],
+                match_domains,
+            )
+            for target_id, match_domains in keyword_scan.items()
+        ]
         all_api_ids = sorted(matched_patterns.keys())
 
         if known_attacker_domains:
@@ -793,17 +801,7 @@ def process_message(message_str: str) -> None:
                     )
                 return
 
-            # If any known-attacker domain also matched a keyword, enrich
-            # the alert so target_info is populated correctly.
             first_domain = known_attacker_domains[0]
-            ka_keyword_matches = []
-            for kw_id, kw_domains in keyword_matches.items():
-                safe = [d.strip().lower() for d in known_attacker_domains]
-                matching = [d for d in kw_domains if d in safe]
-                if matching:
-                    target = state.keyword_targets[kw_id]
-                    ka_keyword_matches = [_build_keyword_match(kw_id, target, matching)]
-                    break
             _handle_known_attacker(
                 first_domain,
                 all_domains,
@@ -813,22 +811,12 @@ def process_message(message_str: str) -> None:
                 sha256,
                 serial_number,
                 api_ids=all_api_ids,
-                keyword_matches=ka_keyword_matches,
+                keyword_matches=keyword_matches,
                 issuer=issuer,
             )
         elif matched_patterns:
-            # A pattern match can also carry a keyword for a different
-            # organization (attackers sometimes mix Duo IDs and keywords).
-            # Pass the first keyword match through so both targets are emailed.
-            pattern_keyword_matches = []
-            for candidate_id, candidate_domains in keyword_matches.items():
-                if candidate_id not in state.keyword_targets:
-                    continue
-                target = state.keyword_targets[candidate_id]
-                pattern_keyword_matches = [
-                    _build_keyword_match(candidate_id, target, candidate_domains)
-                ]
-                break
+            # A pattern match can also carry keywords for other organizations
+            # (attackers sometimes mix Duo IDs and keywords).
             _handle_pattern_match(
                 list(matched_patterns.values())[0],
                 all_domains,
@@ -838,31 +826,22 @@ def process_message(message_str: str) -> None:
                 sha256,
                 serial_number,
                 api_ids=all_api_ids,
-                keyword_matches=pattern_keyword_matches,
+                keyword_matches=keyword_matches,
                 issuer=issuer,
             )
         elif keyword_matches:
-            # Keyword-only matches — each unique keyword fires its own
-            # handler (high-confidence only if backed by attacker IP).
-            seen_kw = set()
-            for kw_id, kw_domains in keyword_matches.items():
-                if kw_id in seen_kw:
-                    continue
-                if kw_id not in state.keyword_targets:
-                    continue
-                seen_kw.add(kw_id)
-                target = state.keyword_targets[kw_id]
-                match = _build_keyword_match(kw_id, target, kw_domains)
-                _handle_keyword_match(
-                    all_domains,
-                    cert_id,
-                    not_before,
-                    [match],
-                    certkit_url,
-                    sha256,
-                    serial_number,
-                    issuer=issuer,
-                )
+            # Keyword-only matches — one confidence decision and one claim
+            # cover every matching target on the certificate.
+            _handle_keyword_match(
+                all_domains,
+                cert_id,
+                not_before,
+                keyword_matches,
+                certkit_url,
+                sha256,
+                serial_number,
+                issuer=issuer,
+            )
 
     except Exception as e:
         log(f"[!] Error in process_message: {e}")

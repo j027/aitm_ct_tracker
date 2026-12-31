@@ -8,7 +8,7 @@ from ct_watcher import state
 from ct_watcher.attribution import AttributionIndex
 from ct_watcher.email_sender import EmailSendStatus
 from ct_watcher.models import AlertInfo, FuzzyAttribution, NoiseDictionary
-from ct_watcher.processor import _dispatch_alert, _finalize_alert
+from ct_watcher.processor import _AlertMetadata, _dispatch_alert, _finalize_alert
 
 COASTAL = {
     "name": "Example Coastal University",
@@ -43,22 +43,25 @@ def _run_finalize(api_ids, mapping, attribution_index=None):
     ):
         send_email.return_value = EmailSendStatus("sent", "test")
         _finalize_alert(
-            domain=domain,
-            all_domains=[domain, "coastalauth.phish.example.test"],
-            not_before=None,
-            is_known_attacker=True,
-            registrar=None,
-            is_cloudflare=True,
-            nameservers_list=[],
-            all_ips=[],
-            non_cdn_ips=[],
-            confirmed_attacker_ip_matches=[],
-            reg_date=None,
-            api_ids=api_ids,
-            api_id=api_ids[0],
-            certkit_url=None,
-            sha256=None,
-            serial_number=None,
+            _AlertMetadata(
+                domain=domain,
+                all_domains=[domain, "coastalauth.phish.example.test"],
+                not_before=None,
+                is_known_attacker=True,
+                registrar=None,
+                is_cloudflare=True,
+                nameservers_list=[],
+                all_ips=[],
+                non_cdn_ips=[],
+                confirmed_attacker_ip_matches=[],
+                reg_date=None,
+                api_ids=api_ids,
+                api_id=api_ids[0],
+                certkit_url=None,
+                sha256=None,
+                serial_number=None,
+                issuer=None,
+            ),
             keyword_matches=None,
         )
     return send_email, dispatch_alert

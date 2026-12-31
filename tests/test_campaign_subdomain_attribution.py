@@ -14,7 +14,7 @@ from ct_watcher.attribution import (
 )
 from ct_watcher.email_sender import EmailSendStatus
 from ct_watcher.models import CAMPAIGN_SUBDOMAIN_METHOD, NoiseDictionary
-from ct_watcher.processor import _finalize_alert
+from ct_watcher.processor import _AlertMetadata, _finalize_alert
 
 EMPTY_NOISE = NoiseDictionary(frozenset(), ())
 SYNTHETIC = {
@@ -235,22 +235,25 @@ class TestCampaignSubdomainFinalizeAlert:
         ):
             send_email.return_value = EmailSendStatus("sent", "test")
             _finalize_alert(
-                domain=domain,
-                all_domains=[domain],
-                not_before=None,
-                is_known_attacker=True,
-                registrar=None,
-                is_cloudflare=True,
-                nameservers_list=[],
-                all_ips=[],
-                non_cdn_ips=[],
-                confirmed_attacker_ip_matches=[],
-                reg_date=None,
-                api_ids=[],
-                api_id=None,
-                certkit_url=None,
-                sha256=None,
-                serial_number=None,
+                _AlertMetadata(
+                    domain=domain,
+                    all_domains=[domain],
+                    not_before=None,
+                    is_known_attacker=True,
+                    registrar=None,
+                    is_cloudflare=True,
+                    nameservers_list=[],
+                    all_ips=[],
+                    non_cdn_ips=[],
+                    confirmed_attacker_ip_matches=[],
+                    reg_date=None,
+                    api_ids=[],
+                    api_id=None,
+                    certkit_url=None,
+                    sha256=None,
+                    serial_number=None,
+                    issuer=None,
+                ),
                 keyword_matches=None,
             )
 

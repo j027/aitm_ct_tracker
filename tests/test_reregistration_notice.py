@@ -33,12 +33,8 @@ def test_reregistered_notice_reaches_discord_and_apprise():
     assert "registered again since it was listed" in build_apprise_alert(item)
 
 
-def test_finalize_alert_sets_reregistered_flag(monkeypatch):
-    captured = []
-    monkeypatch.setattr(processor, "is_reregistered_after_recorded", lambda domain, date: True)
-    monkeypatch.setattr(processor, "_dispatch_alert", captured.append)
-
-    processor._finalize_alert(
+def _metadata():
+    return processor._AlertMetadata(
         domain="example.com",
         all_domains=["example.com"],
         not_before=None,
@@ -55,8 +51,16 @@ def test_finalize_alert_sets_reregistered_flag(monkeypatch):
         certkit_url=None,
         sha256=None,
         serial_number=None,
-        keyword_matches=None,
+        issuer=None,
     )
+
+
+def test_finalize_alert_sets_reregistered_flag(monkeypatch):
+    captured = []
+    monkeypatch.setattr(processor, "is_reregistered_after_recorded", lambda domain, date: True)
+    monkeypatch.setattr(processor, "_dispatch_alert", captured.append)
+
+    processor._finalize_alert(_metadata(), keyword_matches=None)
 
     assert len(captured) == 1
     assert captured[0].reregistered is True
@@ -77,25 +81,7 @@ def test_bad_csv_registration_date_still_sends_alert(tmp_path, monkeypatch):
     monkeypatch.setattr(processor, "_dispatch_alert", captured.append)
     monkeypatch.setattr(processor, "log", logged.append)
 
-    processor._finalize_alert(
-        domain="example.com",
-        all_domains=["example.com"],
-        not_before=None,
-        is_known_attacker=True,
-        registrar="Example Registrar",
-        is_cloudflare=False,
-        nameservers_list=[],
-        all_ips=[],
-        non_cdn_ips=[],
-        confirmed_attacker_ip_matches=[],
-        reg_date="2026-09-20T10:00:00Z",
-        api_ids=[],
-        api_id=None,
-        certkit_url=None,
-        sha256=None,
-        serial_number=None,
-        keyword_matches=None,
-    )
+    processor._finalize_alert(_metadata(), keyword_matches=None)
 
     assert len(captured) == 1
     assert captured[0].reregistered is False

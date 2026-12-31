@@ -76,6 +76,27 @@ class _EmailRecipient:
     keyword_matches: List[KeywordTargetMatch] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _AlertMetadata:
+    domain: str
+    all_domains: List[str]
+    not_before: float | None
+    is_known_attacker: bool
+    registrar: str | None
+    is_cloudflare: bool
+    nameservers_list: List[str] | None
+    all_ips: List[str] | None
+    non_cdn_ips: List[str] | None
+    confirmed_attacker_ip_matches: List[str] | None
+    reg_date: str | None
+    api_ids: List[str]
+    api_id: str | None
+    certkit_url: str | None
+    sha256: str | None
+    serial_number: str | None
+    issuer: str | None
+
+
 @dataclass
 class _ResolvedTargets:
     duo_targets: List[tuple[str, Dict[str, Any]]]
@@ -119,20 +140,18 @@ def _build_keyword_match(
 
 
 def _resolve_alert_targets(
-    api_ids: List[str],
-    api_id: str | None,
-    all_domains: List[str],
+    metadata: _AlertMetadata,
     keyword_matches: List[KeywordTargetMatch] | None,
 ) -> _ResolvedTargets:
     """Resolve Duo/keyword/fuzzy targets and group email recipients."""
     keyword_matches = list(keyword_matches or [])
 
     primary_duo_id = None
-    if api_id and api_id in state.target_mapping:
-        primary_duo_id = api_id
+    if metadata.api_id and metadata.api_id in state.target_mapping:
+        primary_duo_id = metadata.api_id
     else:
         primary_duo_id = next(
-            (aid for aid in api_ids if aid in state.target_mapping),
+            (aid for aid in metadata.api_ids if aid in state.target_mapping),
             None,
         )
 
@@ -140,15 +159,15 @@ def _resolve_alert_targets(
     if primary_duo_id:
         ordered_duo_ids.append(primary_duo_id)
     ordered_duo_ids.extend(
-        aid for aid in api_ids if aid != primary_duo_id and aid in state.target_mapping
+        aid for aid in metadata.api_ids if aid != primary_duo_id and aid in state.target_mapping
     )
     duo_targets = [(aid, state.target_mapping[aid]) for aid in ordered_duo_ids]
 
     fuzzy_attribution = None
     if not duo_targets and not keyword_matches:
         fuzzy_attribution = resolve_fuzzy_attribution(
-            api_ids,
-            all_domains,
+            metadata.api_ids,
+            metadata.all_domains,
             state.target_mapping,
             state.noise_dictionary,
             state.attribution_index,
@@ -194,10 +213,7 @@ def _resolve_alert_targets(
 
 
 def _deliver_alert_emails(
-    domain: str,
-    all_domains: List[str],
-    non_cdn_ips: List[str] | None,
-    api_ids: List[str],
+    metadata: _AlertMetadata,
     resolved: _ResolvedTargets,
 ) -> _EmailDeliveryResult:
     """Send target emails and summarize their delivery status."""
@@ -210,9 +226,9 @@ def _deliver_alert_emails(
             )
             status = send_automated_target_email(
                 target_info=recipient.target_info,
-                domain=domain,
-                all_domains=all_domains,
-                non_cdn_ips=non_cdn_ips,
+                domain=metadata.domain,
+                all_domains=metadata.all_domains,
+                non_cdn_ips=metadata.non_cdn_ips,
                 target_api_ids=recipient.target_api_ids,
                 keyword_target_ids=keyword_ids,
                 matched_keywords=matched_keywords,
@@ -224,20 +240,20 @@ def _deliver_alert_emails(
             raise ValueError("High-confidence fuzzy attribution is missing target info")
         status = send_automated_target_email(
             target_info=target_info,
-            domain=domain,
-            all_domains=all_domains,
-            non_cdn_ips=non_cdn_ips,
-            target_api_ids=api_ids,
+            domain=metadata.domain,
+            all_domains=metadata.all_domains,
+            non_cdn_ips=metadata.non_cdn_ips,
+            target_api_ids=metadata.api_ids,
             fuzzy_attribution=resolved.fuzzy_attribution,
         )
         email_results.append((target_info["name"], status))
     else:
-        ti_ids = ids_for_target(api_ids, None, state.target_mapping)
+        ti_ids = ids_for_target(metadata.api_ids, None, state.target_mapping)
         status = send_automated_target_email(
             target_info=None,
-            domain=domain,
-            all_domains=all_domains,
-            non_cdn_ips=non_cdn_ips,
+            domain=metadata.domain,
+            all_domains=metadata.all_domains,
+            non_cdn_ips=metadata.non_cdn_ips,
             target_api_ids=ti_ids,
         )
         email_results.append(("unknown", status))
@@ -264,19 +280,14 @@ def _deliver_alert_emails(
 
 
 def _record_alert_attribution(
-    domain: str,
-    all_domains: List[str],
-    api_ids: List[str],
+    metadata: _AlertMetadata,
     resolved: _ResolvedTargets,
-    serial_number: str | None,
-    sha256: str | None,
-    not_before: float | None,
 ) -> None:
     """Record direct target attribution and campaign snapshot evidence."""
     resolved_targets = []
     for _, target_info in resolved.duo_targets:
         target_email = (target_info.get("email") or "").strip()
-        resolved_ids = ids_for_target(api_ids, target_email, state.target_mapping)
+        resolved_ids = ids_for_target(metadata.api_ids, target_email, state.target_mapping)
         resolved_targets.append((target_info, resolved_ids))
     for match in resolved.keyword_matches:
         resolved_targets.append((match.target_info, []))
@@ -287,21 +298,25 @@ def _record_alert_attribution(
         and fuzzy_attribution.confidence == "high"
         and fuzzy_attribution.method != CAMPAIGN_SUBDOMAIN_METHOD
     ):
-        resolved_targets = [(fuzzy_attribution.target_info, api_ids)]
+        resolved_targets = [(fuzzy_attribution.target_info, metadata.api_ids)]
 
-    alert_key = (serial_number or "").strip() or (sha256 or "").strip() or f"{domain}:{not_before}"
+    alert_key = (
+        (metadata.serial_number or "").strip()
+        or (metadata.sha256 or "").strip()
+        or f"{metadata.domain}:{metadata.not_before}"
+    )
     for resolved_target, resolved_ids in resolved_targets:
         state.attribution_index.record_attributed_alert(
             api_ids=resolved_ids,
-            all_domains=all_domains,
+            all_domains=metadata.all_domains,
             target_info=resolved_target,
             alert_key=alert_key,
             noise_dictionary=state.noise_dictionary,
         )
 
     state.attribution_index.record_snapshot_attribution(
-        api_ids=api_ids,
-        all_domains=all_domains,
+        api_ids=metadata.api_ids,
+        all_domains=metadata.all_domains,
         target_mapping=state.target_mapping,
         keyword_targets=state.keyword_targets,
         noise_dictionary=state.noise_dictionary,
@@ -309,23 +324,7 @@ def _record_alert_attribution(
 
 
 def _build_alert_info(
-    *,
-    domain: str,
-    all_domains: List[str],
-    not_before: float | None,
-    is_known_attacker: bool,
-    registrar: str | None,
-    is_cloudflare: bool,
-    nameservers_list: List[str] | None,
-    all_ips: List[str] | None,
-    non_cdn_ips: List[str] | None,
-    confirmed_attacker_ip_matches: List[str] | None,
-    reg_date: str | None,
-    api_ids: List[str],
-    certkit_url: str | None,
-    sha256: str | None,
-    serial_number: str | None,
-    issuer: str | None,
+    metadata: _AlertMetadata,
     resolved: _ResolvedTargets,
     email_delivery: _EmailDeliveryResult,
     duo_checks: Dict[str, DuoCheckResult],
@@ -334,25 +333,25 @@ def _build_alert_info(
 ) -> AlertInfo:
     """Assemble all gathered data into the alert payload."""
     return AlertInfo(
-        domain=domain,
-        all_domains=all_domains,
-        not_before=not_before,
-        is_known_attacker=is_known_attacker,
-        registrar=registrar,
-        is_cloudflare=is_cloudflare,
-        nameservers_list=nameservers_list,
-        all_ips=all_ips,
-        non_cdn_ips=non_cdn_ips,
-        confirmed_attacker_ip_matches=confirmed_attacker_ip_matches,
-        reg_date=reg_date,
+        domain=metadata.domain,
+        all_domains=metadata.all_domains,
+        not_before=metadata.not_before,
+        is_known_attacker=metadata.is_known_attacker,
+        registrar=metadata.registrar,
+        is_cloudflare=metadata.is_cloudflare,
+        nameservers_list=metadata.nameservers_list,
+        all_ips=metadata.all_ips,
+        non_cdn_ips=metadata.non_cdn_ips,
+        confirmed_attacker_ip_matches=metadata.confirmed_attacker_ip_matches,
+        reg_date=metadata.reg_date,
         email_status_details=email_delivery.details,
         email_status_state=email_delivery.state,
         target_info=resolved.primary_target,
-        api_ids=api_ids,
-        certkit_url=certkit_url,
-        sha256=sha256,
-        serial_number=serial_number,
-        issuer=issuer,
+        api_ids=metadata.api_ids,
+        certkit_url=metadata.certkit_url,
+        sha256=metadata.sha256,
+        serial_number=metadata.serial_number,
+        issuer=metadata.issuer,
         keyword_matches=resolved.keyword_matches,
         duo_checks=duo_checks,
         fuzzy_attribution=resolved.fuzzy_attribution,
@@ -470,42 +469,15 @@ def _dispatch_alert(alert: AlertInfo) -> None:
 
 
 def _finalize_alert(
-    domain: str,
-    all_domains: List[str],
-    not_before: float | None,
-    is_known_attacker: bool,
-    registrar: str | None,
-    is_cloudflare: bool,
-    nameservers_list: List[str] | None,
-    all_ips: List[str] | None,
-    non_cdn_ips: List[str] | None,
-    confirmed_attacker_ip_matches: List[str] | None,
-    reg_date: str | None,
-    api_ids: List[str],
-    api_id: str | None,
-    certkit_url: str | None,
-    sha256: str | None,
-    serial_number: str | None,
+    metadata: _AlertMetadata,
     keyword_matches: List[KeywordTargetMatch] | None = None,
-    issuer: str | None = None,
 ) -> None:
-    """Resolve targets, send per-target emails, build and dispatch alert.
+    """Resolve targets, send per-target emails, build and dispatch alert."""
+    resolved = _resolve_alert_targets(metadata, keyword_matches)
+    email_delivery = _deliver_alert_emails(metadata, resolved)
 
-    Called by ``_handle_known_attacker``, ``_handle_pattern_match``, and
-    ``_handle_keyword_match`` after their handler-specific detection logic
-    is complete.
-    """
-    resolved = _resolve_alert_targets(api_ids, api_id, all_domains, keyword_matches)
-    email_delivery = _deliver_alert_emails(
-        domain,
-        all_domains,
-        non_cdn_ips,
-        api_ids,
-        resolved,
-    )
-
-    duo_checks = check_duo_hostnames(api_ids)
-    unknown_duo_ids = [aid for aid in api_ids if aid not in state.target_mapping]
+    duo_checks = check_duo_hostnames(metadata.api_ids)
+    unknown_duo_ids = [aid for aid in metadata.api_ids if aid not in state.target_mapping]
     for aid, check in duo_checks.items():
         if check.status == "invalid":
             log(
@@ -521,42 +493,19 @@ def _finalize_alert(
             )
 
     try:
-        reregistered = is_reregistered_after_recorded(domain, reg_date)
+        reregistered = is_reregistered_after_recorded(metadata.domain, metadata.reg_date)
     except Exception as e:
-        log(f"[!] Re-registration check failed for {domain}: {e}")
+        log(f"[!] Re-registration check failed for {metadata.domain}: {e}")
         reregistered = False
 
-    _record_alert_attribution(
-        domain,
-        all_domains,
-        api_ids,
-        resolved,
-        serial_number,
-        sha256,
-        not_before,
-    )
+    _record_alert_attribution(metadata, resolved)
     alert = _build_alert_info(
-        domain=domain,
-        all_domains=all_domains,
-        not_before=not_before,
-        is_known_attacker=is_known_attacker,
-        registrar=registrar,
-        is_cloudflare=is_cloudflare,
-        nameservers_list=nameservers_list,
-        all_ips=all_ips,
-        non_cdn_ips=non_cdn_ips,
-        confirmed_attacker_ip_matches=confirmed_attacker_ip_matches,
-        reg_date=reg_date,
-        api_ids=api_ids,
-        certkit_url=certkit_url,
-        sha256=sha256,
-        serial_number=serial_number,
-        issuer=issuer,
-        resolved=resolved,
-        email_delivery=email_delivery,
-        duo_checks=duo_checks,
-        unknown_duo_ids=unknown_duo_ids,
-        reregistered=reregistered,
+        metadata,
+        resolved,
+        email_delivery,
+        duo_checks,
+        unknown_duo_ids,
+        reregistered,
     )
     _dispatch_alert(alert)
     state.increment_alerts_count()
@@ -608,7 +557,7 @@ def _handle_known_attacker(
 
     api_id = api_ids[0] if api_ids else None
 
-    _finalize_alert(
+    metadata = _AlertMetadata(
         domain=domain,
         all_domains=all_domains,
         not_before=not_before,
@@ -626,8 +575,8 @@ def _handle_known_attacker(
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        keyword_matches=keyword_matches,
     )
+    _finalize_alert(metadata, keyword_matches=keyword_matches)
     return True
 
 
@@ -712,7 +661,7 @@ def _handle_pattern_match(
     elif is_cloudflare and is_8char_hex:
         log("    -> 8-char hex + Cloudflare nameservers")
 
-    _finalize_alert(
+    metadata = _AlertMetadata(
         domain=domain,
         all_domains=all_domains,
         not_before=not_before,
@@ -730,8 +679,8 @@ def _handle_pattern_match(
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        keyword_matches=keyword_matches,
     )
+    _finalize_alert(metadata, keyword_matches=keyword_matches)
     return True
 
 
@@ -799,7 +748,7 @@ def _handle_keyword_match(
         f" {', '.join(confirmed_attacker_ip_matches)}"
     )
 
-    _finalize_alert(
+    metadata = _AlertMetadata(
         domain=domain,
         all_domains=all_domains,
         not_before=not_before,
@@ -817,8 +766,8 @@ def _handle_keyword_match(
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        keyword_matches=keyword_matches,
     )
+    _finalize_alert(metadata, keyword_matches=keyword_matches)
     return True
 
 

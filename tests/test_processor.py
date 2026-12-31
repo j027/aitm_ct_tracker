@@ -14,6 +14,7 @@ from ct_watcher.config import MAX_CERT_AGE_SECONDS
 from ct_watcher.email_sender import EmailSendStatus
 from ct_watcher.models import DuoCheckResult, KeywordTargetMatch
 from ct_watcher.processor import (
+    _AlertMetadata,
     _build_certkit_url,
     _certificate_id,
     _claim_certificate,
@@ -41,6 +42,30 @@ def _keyword_match(
         matched_keywords=matched_keywords or [target_id],
         match_domains=match_domains or [f"{target_id}.evil.example.com"],
     )
+
+
+def _alert_metadata(**overrides):
+    values = dict(
+        domain="api-abcde.evil.example.com",
+        all_domains=["api-abcde.evil.example.com", "examkeyword.evil.example.com"],
+        not_before=None,
+        is_known_attacker=False,
+        registrar=None,
+        is_cloudflare=False,
+        nameservers_list=None,
+        all_ips=[],
+        non_cdn_ips=[],
+        confirmed_attacker_ip_matches=[],
+        reg_date=None,
+        api_ids=[],
+        api_id=None,
+        certkit_url=None,
+        sha256=None,
+        serial_number=None,
+        issuer=None,
+    )
+    values.update(overrides)
+    return _AlertMetadata(**values)
 
 
 class TestBuildCertkitUrl:
@@ -108,22 +133,10 @@ class TestFinalizeAlert:
                 with patch("ct_watcher.processor._dispatch_alert") as dispatch_alert:
                     send_email.return_value = EmailSendStatus("skipped", "test")
                     _finalize_alert(
-                        domain="samplekeyword.evil.example.com",
-                        all_domains=["samplekeyword.evil.example.com"],
-                        not_before=None,
-                        is_known_attacker=False,
-                        registrar=None,
-                        is_cloudflare=False,
-                        nameservers_list=None,
-                        all_ips=[],
-                        non_cdn_ips=[],
-                        confirmed_attacker_ip_matches=[],
-                        reg_date=None,
-                        api_ids=[],
-                        api_id=None,
-                        certkit_url=None,
-                        sha256=None,
-                        serial_number=None,
+                        _alert_metadata(
+                            domain="samplekeyword.evil.example.com",
+                            all_domains=["samplekeyword.evil.example.com"],
+                        ),
                         keyword_matches=[
                             KeywordTargetMatch(
                                 target_id="example",
@@ -175,22 +188,12 @@ class TestFinalizeAlertMultiKeyword:
         ):
             send_email.return_value = EmailSendStatus("sent", "test")
             _finalize_alert(
-                domain="alpha.evil.example.com",
-                all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
-                not_before=None,
-                is_known_attacker=False,
-                registrar=None,
-                is_cloudflare=False,
-                nameservers_list=None,
-                all_ips=[],
-                non_cdn_ips=[],
-                confirmed_attacker_ip_matches=[],
-                reg_date=None,
-                api_ids=api_ids or [],
-                api_id=api_id,
-                certkit_url=None,
-                sha256=None,
-                serial_number=None,
+                _alert_metadata(
+                    domain="alpha.evil.example.com",
+                    all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
+                    api_ids=api_ids or [],
+                    api_id=api_id,
+                ),
                 keyword_matches=keyword_matches,
             )
         return send_email, dispatch_alert
@@ -316,22 +319,12 @@ class TestFinalizeAlertMultiKeyword:
             ):
                 send_email.return_value = EmailSendStatus("sent", "test")
                 _finalize_alert(
-                    domain="alpha.evil.example.com",
-                    all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
-                    not_before=None,
-                    is_known_attacker=False,
-                    registrar=None,
-                    is_cloudflare=False,
-                    nameservers_list=None,
-                    all_ips=[],
-                    non_cdn_ips=[],
-                    confirmed_attacker_ip_matches=[],
-                    reg_date=None,
-                    api_ids=api_ids,
-                    api_id=api_ids[0] if api_ids else None,
-                    certkit_url=None,
-                    sha256=None,
-                    serial_number=None,
+                    _alert_metadata(
+                        domain="alpha.evil.example.com",
+                        all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
+                        api_ids=api_ids,
+                        api_id=api_ids[0] if api_ids else None,
+                    ),
                     keyword_matches=keyword_matches,
                 )
         finally:
@@ -380,22 +373,10 @@ class TestFinalizeAlertMultiKeyword:
             ):
                 send_email.return_value = EmailSendStatus("sent", "test")
                 _finalize_alert(
-                    domain="alpha.evil.example.com",
-                    all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
-                    not_before=None,
-                    is_known_attacker=False,
-                    registrar=None,
-                    is_cloudflare=False,
-                    nameservers_list=None,
-                    all_ips=[],
-                    non_cdn_ips=[],
-                    confirmed_attacker_ip_matches=[],
-                    reg_date=None,
-                    api_ids=[],
-                    api_id=None,
-                    certkit_url=None,
-                    sha256=None,
-                    serial_number=None,
+                    _alert_metadata(
+                        domain="alpha.evil.example.com",
+                        all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
+                    ),
                     keyword_matches=matches,
                 )
         finally:
@@ -430,22 +411,7 @@ class TestFinalizeAlertTargetPrecedence:
         ):
             send_email.return_value = EmailSendStatus("sent", "test")
             _finalize_alert(
-                domain="api-abcde.evil.example.com",
-                all_domains=["api-abcde.evil.example.com", "examkeyword.evil.example.com"],
-                not_before=None,
-                is_known_attacker=False,
-                registrar=None,
-                is_cloudflare=False,
-                nameservers_list=None,
-                all_ips=[],
-                non_cdn_ips=[],
-                confirmed_attacker_ip_matches=[],
-                reg_date=None,
-                api_ids=api_ids,
-                api_id=api_id,
-                certkit_url=None,
-                sha256=None,
-                serial_number=None,
+                _alert_metadata(api_ids=api_ids, api_id=api_id),
                 keyword_matches=keyword_matches,
             )
         return send_email, dispatch_alert
@@ -589,22 +555,11 @@ class TestFinalizeAlertDuoCheck:
             ) as check_duo,
         ):
             _finalize_alert(
-                domain="api-abcde.evil.example.com",
-                all_domains=["api-abcde.evil.example.com"],
-                not_before=None,
-                is_known_attacker=False,
-                registrar=None,
-                is_cloudflare=False,
-                nameservers_list=None,
-                all_ips=[],
-                non_cdn_ips=[],
-                confirmed_attacker_ip_matches=[],
-                reg_date=None,
-                api_ids=["abcde"],
-                api_id="abcde",
-                certkit_url=None,
-                sha256=None,
-                serial_number=None,
+                _alert_metadata(
+                    all_domains=["api-abcde.evil.example.com"],
+                    api_ids=["abcde"],
+                    api_id="abcde",
+                ),
                 keyword_matches=None,
             )
 
@@ -635,22 +590,12 @@ class TestFinalizeAlertDuoCheck:
                 ),
             ):
                 _finalize_alert(
-                    domain="api-known1.evil.example.com",
-                    all_domains=["api-known1.evil.example.com"],
-                    not_before=None,
-                    is_known_attacker=False,
-                    registrar=None,
-                    is_cloudflare=False,
-                    nameservers_list=None,
-                    all_ips=[],
-                    non_cdn_ips=[],
-                    confirmed_attacker_ip_matches=[],
-                    reg_date=None,
-                    api_ids=["known1", "newid1", "newid2"],
-                    api_id="known1",
-                    certkit_url=None,
-                    sha256=None,
-                    serial_number=None,
+                    _alert_metadata(
+                        domain="api-known1.evil.example.com",
+                        all_domains=["api-known1.evil.example.com"],
+                        api_ids=["known1", "newid1", "newid2"],
+                        api_id="known1",
+                    ),
                     keyword_matches=None,
                 )
 

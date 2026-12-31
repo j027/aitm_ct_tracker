@@ -4,6 +4,7 @@ ct_index.json
 known_domains.txt
 targets.json
 email_template.txt
+discord_email_template.txt
 attacker_ips.json
 *.pyc
 __pycache__/

@@ -909,6 +909,68 @@ def _prepare_certificate(message_str: str) -> _CertificateMessage | None:
     )
 
 
+def _dispatch_certificate(cert: _CertificateMessage, scan: _CertificateScan) -> None:
+    """Route a scanned certificate to the appropriate alert handler."""
+    if scan.known_attacker_domains:
+        # Auto-generated base-domain certificates (Cloudflare Universal
+        # SSL, registrar/CDN parking) for known attacker domains contain
+        # only the apex, www., and *. forms — no target subdomain and
+        # nothing actionable. Claim the certificate so precert/final and
+        # multi-log retransmissions stay silent, then log a single line
+        # as a canary: repeated or new-serial appearances indicate a
+        # change in attacker behavior worth investigating.
+        if is_base_domain_only_cert(cert.all_domains):
+            if _claim_certificate(cert.cert_id):
+                log(
+                    f"[~] Skipping auto-generated base-domain certificate for"
+                    f" known attacker domain: {cert.all_domains[0]}"
+                    f" ({len(cert.all_domains)} SAN(s))"
+                )
+            return
+
+        first_domain = scan.known_attacker_domains[0]
+        _handle_known_attacker(
+            first_domain,
+            cert.all_domains,
+            cert.cert_id,
+            cert.not_before,
+            cert.certkit_url,
+            cert.sha256,
+            cert.serial_number,
+            api_ids=scan.all_api_ids,
+            keyword_matches=scan.keyword_matches,
+            issuer=cert.issuer,
+        )
+    elif scan.matched_patterns:
+        # A pattern match can also carry keywords for other organizations
+        # (attackers sometimes mix Duo IDs and keywords).
+        _handle_pattern_match(
+            list(scan.matched_patterns.values())[0],
+            cert.all_domains,
+            cert.cert_id,
+            cert.not_before,
+            cert.certkit_url,
+            cert.sha256,
+            cert.serial_number,
+            api_ids=scan.all_api_ids,
+            keyword_matches=scan.keyword_matches,
+            issuer=cert.issuer,
+        )
+    elif scan.keyword_matches:
+        # Keyword-only matches — one confidence decision and one claim
+        # cover every matching target on the certificate.
+        _handle_keyword_match(
+            cert.all_domains,
+            cert.cert_id,
+            cert.not_before,
+            scan.keyword_matches,
+            cert.certkit_url,
+            cert.sha256,
+            cert.serial_number,
+            issuer=cert.issuer,
+        )
+
+
 def process_message(message_str: str) -> None:
     """Process incoming CT log message from certstream server."""
     try:
@@ -916,68 +978,8 @@ def process_message(message_str: str) -> None:
         if cert is None:
             return
 
-        # First pass: collect Duo api-IDs, known attacker domains, and keyword matches
         scan = _scan_certificate(cert.all_domains)
-
-        if scan.known_attacker_domains:
-            # Auto-generated base-domain certificates (Cloudflare Universal
-            # SSL, registrar/CDN parking) for known attacker domains contain
-            # only the apex, www., and *. forms — no target subdomain and
-            # nothing actionable. Claim the certificate so precert/final and
-            # multi-log retransmissions stay silent, then log a single line
-            # as a canary: repeated or new-serial appearances indicate a
-            # change in attacker behavior worth investigating.
-            if is_base_domain_only_cert(cert.all_domains):
-                if _claim_certificate(cert.cert_id):
-                    log(
-                        f"[~] Skipping auto-generated base-domain certificate for"
-                        f" known attacker domain: {cert.all_domains[0]}"
-                        f" ({len(cert.all_domains)} SAN(s))"
-                    )
-                return
-
-            first_domain = scan.known_attacker_domains[0]
-            _handle_known_attacker(
-                first_domain,
-                cert.all_domains,
-                cert.cert_id,
-                cert.not_before,
-                cert.certkit_url,
-                cert.sha256,
-                cert.serial_number,
-                api_ids=scan.all_api_ids,
-                keyword_matches=scan.keyword_matches,
-                issuer=cert.issuer,
-            )
-        elif scan.matched_patterns:
-            # A pattern match can also carry keywords for other organizations
-            # (attackers sometimes mix Duo IDs and keywords).
-            _handle_pattern_match(
-                list(scan.matched_patterns.values())[0],
-                cert.all_domains,
-                cert.cert_id,
-                cert.not_before,
-                cert.certkit_url,
-                cert.sha256,
-                cert.serial_number,
-                api_ids=scan.all_api_ids,
-                keyword_matches=scan.keyword_matches,
-                issuer=cert.issuer,
-            )
-        elif scan.keyword_matches:
-            # Keyword-only matches — one confidence decision and one claim
-            # cover every matching target on the certificate.
-            _handle_keyword_match(
-                cert.all_domains,
-                cert.cert_id,
-                cert.not_before,
-                scan.keyword_matches,
-                cert.certkit_url,
-                cert.sha256,
-                cert.serial_number,
-                issuer=cert.issuer,
-            )
-
+        _dispatch_certificate(cert, scan)
     except Exception as e:
         log(f"[!] Error in process_message: {e}")
         log(traceback.format_exc())

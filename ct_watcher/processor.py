@@ -84,6 +84,12 @@ class _ResolvedTargets:
     fuzzy_attribution: FuzzyAttribution | None
 
 
+@dataclass(frozen=True)
+class _EmailDeliveryResult:
+    details: str
+    state: str
+
+
 def _ordered_unique(values):
     result = []
     seen = set()
@@ -184,6 +190,76 @@ def _resolve_alert_targets(
         primary_target=target_info,
         fuzzy_attribution=fuzzy_attribution,
     )
+
+
+def _deliver_alert_emails(
+    domain: str,
+    all_domains: List[str],
+    non_cdn_ips: List[str] | None,
+    api_ids: List[str],
+    resolved: _ResolvedTargets,
+) -> _EmailDeliveryResult:
+    """Send target emails and summarize their delivery status."""
+    email_results = []
+    if resolved.recipients:
+        for recipient in resolved.recipients:
+            keyword_ids = _ordered_unique(match.target_id for match in recipient.keyword_matches)
+            matched_keywords = _ordered_unique(
+                keyword for match in recipient.keyword_matches for keyword in match.matched_keywords
+            )
+            status = send_automated_target_email(
+                target_info=recipient.target_info,
+                domain=domain,
+                all_domains=all_domains,
+                non_cdn_ips=non_cdn_ips,
+                target_api_ids=recipient.target_api_ids,
+                keyword_target_ids=keyword_ids,
+                matched_keywords=matched_keywords,
+            )
+            email_results.append((recipient.target_info["name"], status))
+    elif resolved.fuzzy_attribution is not None and resolved.fuzzy_attribution.confidence == "high":
+        target_info = resolved.primary_target
+        if target_info is None:
+            raise ValueError("High-confidence fuzzy attribution is missing target info")
+        status = send_automated_target_email(
+            target_info=target_info,
+            domain=domain,
+            all_domains=all_domains,
+            non_cdn_ips=non_cdn_ips,
+            target_api_ids=api_ids,
+            fuzzy_attribution=resolved.fuzzy_attribution,
+        )
+        email_results.append((target_info["name"], status))
+    else:
+        ti_ids = ids_for_target(api_ids, None, state.target_mapping)
+        status = send_automated_target_email(
+            target_info=None,
+            domain=domain,
+            all_domains=all_domains,
+            non_cdn_ips=non_cdn_ips,
+            target_api_ids=ti_ids,
+        )
+        email_results.append(("unknown", status))
+
+    lines = []
+    sent_count = 0
+    for name, status in email_results:
+        if status.state == "sent":
+            sent_count += 1
+            lines.append(f"✅ {name} — {status.details}")
+        elif status.state == "failed":
+            lines.append(f"❌ {name} — {status.details}")
+        else:
+            lines.append(f"⏭️ {name} — {status.details}")
+
+    details = "\n".join(lines) if lines else "No emails sent"
+    if sent_count > 0:
+        delivery_state = "sent"
+    elif any(status.state == "failed" for _, status in email_results):
+        delivery_state = "failed"
+    else:
+        delivery_state = "skipped"
+    return _EmailDeliveryResult(details=details, state=delivery_state)
 
 
 def _build_certkit_url(sha256: str | None, serial_number: str | None) -> str | None:
@@ -323,70 +399,17 @@ def _finalize_alert(
     resolved = _resolve_alert_targets(api_ids, api_id, all_domains, keyword_matches)
     duo_targets = resolved.duo_targets
     keyword_matches = resolved.keyword_matches
-    recipients = resolved.recipients
     target_info = resolved.primary_target
     fuzzy_attribution = resolved.fuzzy_attribution
-
-    # Send emails — one per distinct recipient, combining Duo and keyword
-    # identifiers when both point at the same organization.
-    email_results = []
-    for recipient in recipients:
-        keyword_ids = _ordered_unique(match.target_id for match in recipient.keyword_matches)
-        matched_keywords = _ordered_unique(
-            keyword for match in recipient.keyword_matches for keyword in match.matched_keywords
-        )
-        status = send_automated_target_email(
-            target_info=recipient.target_info,
-            domain=domain,
-            all_domains=all_domains,
-            non_cdn_ips=non_cdn_ips,
-            target_api_ids=recipient.target_api_ids,
-            keyword_target_ids=keyword_ids,
-            matched_keywords=matched_keywords,
-        )
-        email_results.append((recipient.target_info["name"], status))
-
-    if not recipients:
-        if fuzzy_attribution is not None and fuzzy_attribution.confidence == "high":
-            status = send_automated_target_email(
-                target_info=target_info,
-                domain=domain,
-                all_domains=all_domains,
-                non_cdn_ips=non_cdn_ips,
-                target_api_ids=api_ids,
-                fuzzy_attribution=fuzzy_attribution,
-            )
-            email_results.append((target_info["name"], status))
-        else:
-            ti_ids = ids_for_target(api_ids, None, state.target_mapping)
-            status = send_automated_target_email(
-                target_info=None,
-                domain=domain,
-                all_domains=all_domains,
-                non_cdn_ips=non_cdn_ips,
-                target_api_ids=ti_ids,
-            )
-            email_results.append(("unknown", status))
-
-    # Build combined email status
-    lines = []
-    sent_count = 0
-    for name, s in email_results:
-        if s.state == "sent":
-            sent_count += 1
-            lines.append(f"✅ {name} — {s.details}")
-        elif s.state == "failed":
-            lines.append(f"❌ {name} — {s.details}")
-        else:
-            lines.append(f"⏭️ {name} — {s.details}")
-
-    email_status_details = "\n".join(lines) if lines else "No emails sent"
-    if sent_count > 0:
-        email_status_state = "sent"
-    elif any(s.state == "failed" for _, s in email_results):
-        email_status_state = "failed"
-    else:
-        email_status_state = "skipped"
+    email_delivery = _deliver_alert_emails(
+        domain,
+        all_domains,
+        non_cdn_ips,
+        api_ids,
+        resolved,
+    )
+    email_status_details = email_delivery.details
+    email_status_state = email_delivery.state
 
     duo_checks = check_duo_hostnames(api_ids)
     unknown_duo_ids = [aid for aid in api_ids if aid not in state.target_mapping]

@@ -120,6 +120,17 @@ class _CertificateScan:
     all_api_ids: List[str]
 
 
+@dataclass(frozen=True)
+class _CertificateMessage:
+    all_domains: List[str]
+    cert_id: str
+    not_before: float
+    certkit_url: str | None
+    sha256: str | None
+    serial_number: str | None
+    issuer: str
+
+
 def _ordered_unique(values):
     result = []
     seen = set()
@@ -832,65 +843,81 @@ def _scan_certificate(all_domains: List[str]) -> _CertificateScan:
     )
 
 
+def _prepare_certificate(message_str: str) -> _CertificateMessage | None:
+    """Parse and validate one certificate message, or return None to skip it."""
+    try:
+        message = json.loads(message_str)
+    except json.JSONDecodeError as e:
+        log(f"[!] JSON decode error: {e}")
+        return None
+
+    msg_type = message.get("message_type")
+    if msg_type != "certificate_update":
+        return None
+
+    data = message.get("data", {})
+    leaf_cert = data.get("leaf_cert", {})
+    all_domains = leaf_cert.get("all_domains", []) or []
+    if not all_domains:
+        return None
+
+    # Create unique certificate identifier (issuer + serial)
+    issuer = (leaf_cert.get("issuer") or {}).get("aggregated") or ""
+    cert_id = _certificate_id(leaf_cert)
+    if cert_id is None:
+        log("[!] Skipping certificate without serial number")
+        return None
+
+    sha256 = leaf_cert.get("sha256")
+    serial_number = leaf_cert.get("serial_number")
+    not_before = leaf_cert.get("not_before")
+    certkit_url = _build_certkit_url(sha256, serial_number)
+
+    # Check if already processed
+    with state.lock:
+        if _certificate_already_alerted(cert_id):
+            return None
+
+    # Certificate freshness guard -- do not remove.
+    # Some CT logs lag behind or re-emit older certificates, and the
+    # in-memory dedup set starts empty after a restart, so stale certs
+    # can arrive looking new and fire alerts (seen with month-old
+    # certs). Let's Encrypt backdates notBefore by ~1 hour, so
+    # MAX_CERT_AGE_SECONDS (2h) clears that plus log lag while still
+    # rejecting genuinely old certificates.
+    if not isinstance(not_before, (int, float)):
+        log(f"[!] Skipping certificate with invalid not_before: {not_before!r}")
+        return None
+    if time.time() - not_before > MAX_CERT_AGE_SECONDS:
+        return None
+
+    # Early-warning candidates are queued off the alert path. No DNS or
+    # file I/O happens here.
+    early_warning_engine.enqueue_certificate(leaf_cert, all_domains)
+
+    # Update stats
+    state.increment_cert_count()
+
+    return _CertificateMessage(
+        all_domains=all_domains,
+        cert_id=cert_id,
+        not_before=not_before,
+        certkit_url=certkit_url,
+        sha256=sha256,
+        serial_number=serial_number,
+        issuer=issuer,
+    )
+
+
 def process_message(message_str: str) -> None:
     """Process incoming CT log message from certstream server."""
     try:
-        try:
-            message = json.loads(message_str)
-        except json.JSONDecodeError as e:
-            log(f"[!] JSON decode error: {e}")
+        cert = _prepare_certificate(message_str)
+        if cert is None:
             return
-
-        msg_type = message.get("message_type")
-        if msg_type != "certificate_update":
-            return
-
-        data = message.get("data", {})
-        leaf_cert = data.get("leaf_cert", {})
-        all_domains = leaf_cert.get("all_domains", []) or []
-
-        if not all_domains:
-            return
-
-        # Create unique certificate identifier (issuer + serial)
-        issuer = (leaf_cert.get("issuer") or {}).get("aggregated") or ""
-        cert_id = _certificate_id(leaf_cert)
-        if cert_id is None:
-            log("[!] Skipping certificate without serial number")
-            return
-
-        sha256 = leaf_cert.get("sha256")
-        serial_number = leaf_cert.get("serial_number")
-        not_before = leaf_cert.get("not_before")
-        certkit_url = _build_certkit_url(sha256, serial_number)
-
-        # Check if already processed
-        with state.lock:
-            if _certificate_already_alerted(cert_id):
-                return
-
-        # Certificate freshness guard -- do not remove.
-        # Some CT logs lag behind or re-emit older certificates, and the
-        # in-memory dedup set starts empty after a restart, so stale certs
-        # can arrive looking new and fire alerts (seen with month-old
-        # certs). Let's Encrypt backdates notBefore by ~1 hour, so
-        # MAX_CERT_AGE_SECONDS (2h) clears that plus log lag while still
-        # rejecting genuinely old certificates.
-        if not isinstance(not_before, (int, float)):
-            log(f"[!] Skipping certificate with invalid not_before: {not_before!r}")
-            return
-        if time.time() - not_before > MAX_CERT_AGE_SECONDS:
-            return
-
-        # Early-warning candidates are queued off the alert path. No DNS or
-        # file I/O happens here.
-        early_warning_engine.enqueue_certificate(leaf_cert, all_domains)
-
-        # Update stats
-        state.increment_cert_count()
 
         # First pass: collect Duo api-IDs, known attacker domains, and keyword matches
-        scan = _scan_certificate(all_domains)
+        scan = _scan_certificate(cert.all_domains)
 
         if scan.known_attacker_domains:
             # Auto-generated base-domain certificates (Cloudflare Universal
@@ -900,55 +927,55 @@ def process_message(message_str: str) -> None:
             # multi-log retransmissions stay silent, then log a single line
             # as a canary: repeated or new-serial appearances indicate a
             # change in attacker behavior worth investigating.
-            if is_base_domain_only_cert(all_domains):
-                if _claim_certificate(cert_id):
+            if is_base_domain_only_cert(cert.all_domains):
+                if _claim_certificate(cert.cert_id):
                     log(
                         f"[~] Skipping auto-generated base-domain certificate for"
-                        f" known attacker domain: {all_domains[0]}"
-                        f" ({len(all_domains)} SAN(s))"
+                        f" known attacker domain: {cert.all_domains[0]}"
+                        f" ({len(cert.all_domains)} SAN(s))"
                     )
                 return
 
             first_domain = scan.known_attacker_domains[0]
             _handle_known_attacker(
                 first_domain,
-                all_domains,
-                cert_id,
-                not_before,
-                certkit_url,
-                sha256,
-                serial_number,
+                cert.all_domains,
+                cert.cert_id,
+                cert.not_before,
+                cert.certkit_url,
+                cert.sha256,
+                cert.serial_number,
                 api_ids=scan.all_api_ids,
                 keyword_matches=scan.keyword_matches,
-                issuer=issuer,
+                issuer=cert.issuer,
             )
         elif scan.matched_patterns:
             # A pattern match can also carry keywords for other organizations
             # (attackers sometimes mix Duo IDs and keywords).
             _handle_pattern_match(
                 list(scan.matched_patterns.values())[0],
-                all_domains,
-                cert_id,
-                not_before,
-                certkit_url,
-                sha256,
-                serial_number,
+                cert.all_domains,
+                cert.cert_id,
+                cert.not_before,
+                cert.certkit_url,
+                cert.sha256,
+                cert.serial_number,
                 api_ids=scan.all_api_ids,
                 keyword_matches=scan.keyword_matches,
-                issuer=issuer,
+                issuer=cert.issuer,
             )
         elif scan.keyword_matches:
             # Keyword-only matches — one confidence decision and one claim
             # cover every matching target on the certificate.
             _handle_keyword_match(
-                all_domains,
-                cert_id,
-                not_before,
+                cert.all_domains,
+                cert.cert_id,
+                cert.not_before,
                 scan.keyword_matches,
-                certkit_url,
-                sha256,
-                serial_number,
-                issuer=issuer,
+                cert.certkit_url,
+                cert.sha256,
+                cert.serial_number,
+                issuer=cert.issuer,
             )
 
     except Exception as e:

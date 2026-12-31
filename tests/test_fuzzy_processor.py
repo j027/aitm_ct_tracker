@@ -182,6 +182,22 @@ class TestFuzzyWatchedRouting:
 
         assert send_discord.call_args.kwargs["extra_webhook_url"] == "watched"
 
+    def test_watched_keyword_alias_matches_canonical_fuzzy_target(self):
+        keyword_target = dict(COASTAL, type="keyword", keywords=["samplealias"])
+        with (
+            patch.object(state.state, "watched_org_ids", {"samplealias"}),
+            patch.object(state.state, "keyword_targets", {"samplealias": keyword_target}),
+            patch("ct_watcher.processor.DISCORD_WEBHOOK", "primary"),
+            patch("ct_watcher.processor.DISCORD_WEBHOOK_WATCHED", "watched"),
+            patch("ct_watcher.processor.APPRISE_URLS", None),
+            patch("ct_watcher.processor.APPRISE_URLS_WATCHED", None),
+            patch("ct_watcher.processor.send_discord_alert") as send_discord,
+            patch("ct_watcher.processor.log_alert_to_csv"),
+        ):
+            _dispatch_alert(self._alert())
+
+        assert send_discord.call_args.kwargs["extra_webhook_url"] == "watched"
+
     def test_observed_mangled_id_is_not_used_for_watched_channel(self):
         with (
             patch.object(state.state, "watched_org_ids", {"aabb22"}),

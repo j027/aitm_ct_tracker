@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 from datetime import date
-from typing import Dict, List
+from typing import Any, Dict, Iterable, List, Set
 
 from publicsuffixlist import PublicSuffixList
 
@@ -151,6 +151,55 @@ def is_domain_excluded(domain: str, exclude_domains: List[str]) -> bool:
         if d == s or d.endswith("." + s):
             return True
     return False
+
+
+def _watched_target_identity(target_info: Dict[str, Any]) -> str:
+    email = (target_info.get("email") or "").strip().lower()
+    if email:
+        return f"email:{email}"
+    name = (target_info.get("name") or "").strip().lower()
+    if not name:
+        raise ValueError("Watched target must have an email or name")
+    return f"name:{name}"
+
+
+def is_watched_target(
+    watched_ids: Set[str],
+    target_ids: Iterable[str],
+    target_infos: Iterable[Dict[str, Any]],
+    target_mapping: Dict[str, Dict[str, Any]],
+    keyword_targets: Dict[str, Dict[str, Any]],
+) -> bool:
+    """Return True if an alert target is covered by the watched-org IDs.
+
+    Direct ID matches are checked first. Watched IDs are then resolved through
+    both target maps to organization identities, so a Duo ID and the keyword
+    target derived from the same configured entry match each other.
+    """
+    normalized_watched = {
+        watched_id.strip().lower() for watched_id in watched_ids if watched_id.strip()
+    }
+    if not normalized_watched:
+        return False
+
+    if any((target_id or "").strip().lower() in normalized_watched for target_id in target_ids):
+        return True
+
+    alert_identities = {
+        _watched_target_identity(target_info) for target_info in target_infos if target_info
+    }
+    if not alert_identities:
+        return False
+
+    watched_identities = set()
+    for target_id, target_info in target_mapping.items():
+        if target_id.strip().lower() in normalized_watched:
+            watched_identities.add(_watched_target_identity(target_info))
+    for target_id, target_info in keyword_targets.items():
+        if target_id.strip().lower() in normalized_watched:
+            watched_identities.add(_watched_target_identity(target_info))
+
+    return bool(alert_identities & watched_identities)
 
 
 def match_keyword_targets(

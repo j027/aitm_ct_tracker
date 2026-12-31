@@ -46,6 +46,7 @@ from .utils import (
     find_matching_keywords,
     is_base_domain_only_cert,
     is_ignored_api_id,
+    is_watched_target,
     ids_for_target,
     match_keyword_targets,
     normalize_serial,
@@ -172,14 +173,24 @@ def _dispatch_alert(alert: AlertInfo) -> None:
     """Send alert to all configured notification channels (Discord and/or Apprise)."""
     log_alert_to_csv(alert)
 
-    # Determine watched org channels. Fuzzy matches use the canonical target
-    # key rather than the mangled observed ID.
+    # Determine watched org channels. Fuzzy matches use only the canonical
+    # target key, never the mangled observed ID.
     if alert.fuzzy_attribution and alert.fuzzy_attribution.watch_key:
-        watched_ids = {alert.fuzzy_attribution.watch_key}
+        target_ids = [alert.fuzzy_attribution.watch_key]
+        target_infos = [alert.fuzzy_attribution.target_info]
     else:
-        watched_ids = set(alert.api_ids)
-        watched_ids.update(match.target_id for match in alert.keyword_matches)
-    is_watched = any(target_id in state.watched_org_ids for target_id in watched_ids)
+        target_ids = list(alert.api_ids) + [match.target_id for match in alert.keyword_matches]
+        target_infos = [
+            state.target_mapping[aid] for aid in alert.api_ids if aid in state.target_mapping
+        ]
+        target_infos.extend(match.target_info for match in alert.keyword_matches)
+    is_watched = is_watched_target(
+        state.watched_org_ids,
+        target_ids,
+        target_infos,
+        state.target_mapping,
+        state.keyword_targets,
+    )
     watched_discord = DISCORD_WEBHOOK_WATCHED if is_watched else None
     watched_apprise = None
     if is_watched and APPRISE_URLS_WATCHED:

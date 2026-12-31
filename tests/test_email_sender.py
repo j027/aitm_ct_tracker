@@ -201,3 +201,62 @@ class TestFuzzyEmail:
 
         assert status.state == "skipped"
         smtp_class.assert_not_called()
+
+    def _send_with_watched_alias(
+        self,
+        *,
+        watched_ids,
+        target_api_ids,
+        keyword_target_ids,
+        target_mapping,
+        keyword_targets,
+    ):
+        with (
+            patch.object(state, "email_template", "{IDENTIFIER}"),
+            patch.object(state, "watched_org_ids", watched_ids),
+            patch.object(state, "target_mapping", target_mapping),
+            patch.object(state, "keyword_targets", keyword_targets),
+            patch("ct_watcher.email_sender.EMAIL_ENABLED", True),
+            patch("ct_watcher.email_sender.SMTP_ENABLED", True),
+            patch("ct_watcher.email_sender.SMTP_ONLY_WATCHED", True),
+            patch("ct_watcher.email_sender.SMTP_USE_STARTTLS", False),
+            patch("ct_watcher.email_sender.SMTP_USE_SSL", False),
+            patch("ct_watcher.email_sender._smtp_ready", return_value=True),
+            patch("ct_watcher.email_sender.smtplib.SMTP") as smtp_class,
+        ):
+            status = send_automated_target_email(
+                target_info=COASTAL,
+                domain="alpha.evil.example.test",
+                all_domains=["alpha.evil.example.test"],
+                non_cdn_ips=[],
+                target_api_ids=target_api_ids,
+                keyword_target_ids=keyword_target_ids,
+                matched_keywords=["alpha"] if keyword_target_ids else None,
+            )
+        return status, smtp_class
+
+    def test_smtp_only_watched_matches_keyword_id_for_duo_recipient(self):
+        keyword_target = dict(COASTAL, type="keyword", keywords=["alpha"])
+        status, smtp_class = self._send_with_watched_alias(
+            watched_ids={"alpha"},
+            target_api_ids=["abcde"],
+            keyword_target_ids=[],
+            target_mapping={"abcde": COASTAL},
+            keyword_targets={"alpha": keyword_target},
+        )
+
+        assert status.state == "sent"
+        smtp_class.assert_called_once()
+
+    def test_smtp_only_watched_matches_duo_id_for_keyword_recipient(self):
+        keyword_target = dict(COASTAL, type="keyword", keywords=["alpha"])
+        status, smtp_class = self._send_with_watched_alias(
+            watched_ids={"abcde"},
+            target_api_ids=[],
+            keyword_target_ids=["alpha"],
+            target_mapping={"abcde": COASTAL},
+            keyword_targets={"alpha": keyword_target},
+        )
+
+        assert status.state == "sent"
+        smtp_class.assert_called_once()

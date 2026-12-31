@@ -11,7 +11,86 @@ from ct_watcher.utils import (
     calculate_freshness,
     get_base_domain,
     is_base_domain_only_cert,
+    is_watched_target,
 )
+
+
+class TestIsWatchedTarget:
+    DUO = {"name": "Example University", "email": "security@example.edu"}
+    KEYWORD = {
+        "type": "keyword",
+        "name": "Example University",
+        "email": "security@example.edu",
+        "keywords": ["samplekeyword"],
+    }
+
+    def _check(
+        self,
+        watched_ids,
+        target_ids,
+        target_infos,
+        target_mapping=None,
+        keyword_targets=None,
+    ):
+        return is_watched_target(
+            watched_ids,
+            target_ids,
+            target_infos,
+            target_mapping or {},
+            keyword_targets or {},
+        )
+
+    def test_direct_duo_id_match(self):
+        assert self._check({"abcde"}, ["abcde"], [])
+
+    def test_direct_keyword_target_id_match(self):
+        assert self._check({"samplekeyword"}, ["samplekeyword"], [])
+
+    def test_watched_duo_id_matches_keyword_alert_for_same_target(self):
+        assert self._check(
+            {"abcde"},
+            ["samplekeyword"],
+            [self.KEYWORD],
+            target_mapping={"abcde": self.DUO},
+            keyword_targets={"samplekeyword": self.KEYWORD},
+        )
+
+    def test_watched_keyword_id_matches_duo_alert_for_same_target(self):
+        assert self._check(
+            {"samplekeyword"},
+            ["abcde"],
+            [self.DUO],
+            target_mapping={"abcde": self.DUO},
+            keyword_targets={"samplekeyword": self.KEYWORD},
+        )
+
+    def test_unrelated_watched_id_does_not_match(self):
+        assert not self._check(
+            {"otherorg"},
+            ["abcde"],
+            [self.DUO],
+            target_mapping={"abcde": self.DUO},
+            keyword_targets={"samplekeyword": self.KEYWORD},
+        )
+
+    def test_identity_falls_back_to_name_without_email(self):
+        duo = {"name": "Example University"}
+        keyword = {"type": "keyword", "name": "Example University"}
+        assert self._check(
+            {"abcde"},
+            ["samplekeyword"],
+            [keyword],
+            target_mapping={"abcde": duo},
+            keyword_targets={"samplekeyword": keyword},
+        )
+
+    def test_watched_ids_are_case_insensitive(self):
+        assert self._check(
+            {"ABCDE"},
+            ["abcde"],
+            [self.DUO],
+            target_mapping={"abcde": self.DUO},
+        )
 
 
 class TestCalculateFreshness:

@@ -300,6 +300,66 @@ class TestFinalizeAlertMultiKeyword:
         assert recorded == ["Example University", "Example College"]
         assert record_snapshot.call_count == 1
 
+    def _dispatch_watched(self, keyword_matches, api_ids, watched_ids):
+        original_watched = state.state.watched_org_ids
+        state.state.watched_org_ids = watched_ids
+        try:
+            with (
+                patch("ct_watcher.processor.send_automated_target_email") as send_email,
+                patch("ct_watcher.processor.check_duo_hostnames", return_value={}),
+                patch("ct_watcher.processor.log_alert_to_csv"),
+                patch("ct_watcher.processor.send_discord_alert") as send_discord,
+                patch("ct_watcher.processor.DISCORD_WEBHOOK", "primary"),
+                patch("ct_watcher.processor.DISCORD_WEBHOOK_WATCHED", "watched"),
+                patch("ct_watcher.processor.APPRISE_URLS", None),
+                patch("ct_watcher.processor.APPRISE_URLS_WATCHED", None),
+            ):
+                send_email.return_value = EmailSendStatus("sent", "test")
+                _finalize_alert(
+                    domain="alpha.evil.example.com",
+                    all_domains=["alpha.evil.example.com", "beta.evil.example.com"],
+                    not_before=None,
+                    is_known_attacker=False,
+                    registrar=None,
+                    is_cloudflare=False,
+                    nameservers_list=None,
+                    all_ips=[],
+                    non_cdn_ips=[],
+                    confirmed_attacker_ip_matches=[],
+                    reg_date=None,
+                    api_ids=api_ids,
+                    api_id=api_ids[0] if api_ids else None,
+                    certkit_url=None,
+                    sha256=None,
+                    serial_number=None,
+                    keyword_matches=keyword_matches,
+                )
+        finally:
+            state.state.watched_org_ids = original_watched
+        return send_discord
+
+    def test_watched_duo_id_matches_keyword_only_alert_for_same_target(self):
+        state.state.target_mapping = {"abcde": self.ALPHA}
+
+        send_discord = self._dispatch_watched(
+            [_keyword_match(target_id="alpha", target=self.ALPHA)],
+            api_ids=[],
+            watched_ids={"abcde"},
+        )
+
+        assert send_discord.call_args.kwargs["extra_webhook_url"] == "watched"
+
+    def test_watched_keyword_id_matches_duo_only_alert_for_same_target(self):
+        state.state.target_mapping = {"abcde": self.ALPHA}
+
+        send_discord = self._dispatch_watched(
+            [],
+            api_ids=["abcde"],
+            watched_ids={"alpha"},
+        )
+
+        assert send_discord.call_args.kwargs["extra_webhook_url"] == "watched"
+
     def test_watched_routing_checks_every_keyword_target(self):
         original_watched = state.state.watched_org_ids
         state.state.watched_org_ids = {"beta"}

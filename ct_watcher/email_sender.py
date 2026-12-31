@@ -25,7 +25,7 @@ from .config import (
 )
 from .models import FuzzyAttribution
 from .state import state
-from .utils import defang_domain, build_identifier_text
+from .utils import defang_domain, build_identifier_text, is_watched_target
 from .console import log
 
 
@@ -120,10 +120,19 @@ def send_automated_target_email(
     if not target_email:
         return EmailSendStatus("skipped", "Skipped: target email missing")
 
-    watch_ids = list(target_api_ids) + list(keyword_target_ids or [])
     if fuzzy_attribution and fuzzy_attribution.watch_key:
         watch_ids = [fuzzy_attribution.watch_key]
-    if SMTP_ONLY_WATCHED and not any(aid in state.watched_org_ids for aid in watch_ids):
+        watch_target_infos = [fuzzy_attribution.target_info]
+    else:
+        watch_ids = list(target_api_ids) + list(keyword_target_ids or [])
+        watch_target_infos = [target_info]
+    if SMTP_ONLY_WATCHED and not is_watched_target(
+        state.watched_org_ids,
+        watch_ids,
+        watch_target_infos,
+        state.target_mapping,
+        state.keyword_targets,
+    ):
         return EmailSendStatus("skipped", "Skipped: only emailing watched orgs")
 
     subject = EMAIL_SUBJECT.replace("{TARGET_NAME}", target_name)

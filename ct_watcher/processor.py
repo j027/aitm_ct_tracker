@@ -42,6 +42,7 @@ from .console import log
 from .models import (
     CAMPAIGN_SUBDOMAIN_METHOD,
     AlertInfo,
+    DuoCheckResult,
     FuzzyAttribution,
     KeywordTargetMatch,
 )
@@ -262,6 +263,104 @@ def _deliver_alert_emails(
     return _EmailDeliveryResult(details=details, state=delivery_state)
 
 
+def _record_alert_attribution(
+    domain: str,
+    all_domains: List[str],
+    api_ids: List[str],
+    resolved: _ResolvedTargets,
+    serial_number: str | None,
+    sha256: str | None,
+    not_before: float | None,
+) -> None:
+    """Record direct target attribution and campaign snapshot evidence."""
+    resolved_targets = []
+    for _, target_info in resolved.duo_targets:
+        target_email = (target_info.get("email") or "").strip()
+        resolved_ids = ids_for_target(api_ids, target_email, state.target_mapping)
+        resolved_targets.append((target_info, resolved_ids))
+    for match in resolved.keyword_matches:
+        resolved_targets.append((match.target_info, []))
+
+    fuzzy_attribution = resolved.fuzzy_attribution
+    if (
+        fuzzy_attribution is not None
+        and fuzzy_attribution.confidence == "high"
+        and fuzzy_attribution.method != CAMPAIGN_SUBDOMAIN_METHOD
+    ):
+        resolved_targets = [(fuzzy_attribution.target_info, api_ids)]
+
+    alert_key = (serial_number or "").strip() or (sha256 or "").strip() or f"{domain}:{not_before}"
+    for resolved_target, resolved_ids in resolved_targets:
+        state.attribution_index.record_attributed_alert(
+            api_ids=resolved_ids,
+            all_domains=all_domains,
+            target_info=resolved_target,
+            alert_key=alert_key,
+            noise_dictionary=state.noise_dictionary,
+        )
+
+    state.attribution_index.record_snapshot_attribution(
+        api_ids=api_ids,
+        all_domains=all_domains,
+        target_mapping=state.target_mapping,
+        keyword_targets=state.keyword_targets,
+        noise_dictionary=state.noise_dictionary,
+    )
+
+
+def _build_alert_info(
+    *,
+    domain: str,
+    all_domains: List[str],
+    not_before: float | None,
+    is_known_attacker: bool,
+    registrar: str | None,
+    is_cloudflare: bool,
+    nameservers_list: List[str] | None,
+    all_ips: List[str] | None,
+    non_cdn_ips: List[str] | None,
+    confirmed_attacker_ip_matches: List[str] | None,
+    reg_date: str | None,
+    api_ids: List[str],
+    certkit_url: str | None,
+    sha256: str | None,
+    serial_number: str | None,
+    issuer: str | None,
+    resolved: _ResolvedTargets,
+    email_delivery: _EmailDeliveryResult,
+    duo_checks: Dict[str, DuoCheckResult],
+    unknown_duo_ids: List[str],
+    reregistered: bool,
+) -> AlertInfo:
+    """Assemble all gathered data into the alert payload."""
+    return AlertInfo(
+        domain=domain,
+        all_domains=all_domains,
+        not_before=not_before,
+        is_known_attacker=is_known_attacker,
+        registrar=registrar,
+        is_cloudflare=is_cloudflare,
+        nameservers_list=nameservers_list,
+        all_ips=all_ips,
+        non_cdn_ips=non_cdn_ips,
+        confirmed_attacker_ip_matches=confirmed_attacker_ip_matches,
+        reg_date=reg_date,
+        email_status_details=email_delivery.details,
+        email_status_state=email_delivery.state,
+        target_info=resolved.primary_target,
+        api_ids=api_ids,
+        certkit_url=certkit_url,
+        sha256=sha256,
+        serial_number=serial_number,
+        issuer=issuer,
+        keyword_matches=resolved.keyword_matches,
+        duo_checks=duo_checks,
+        fuzzy_attribution=resolved.fuzzy_attribution,
+        unknown_duo_ids=unknown_duo_ids,
+        reregistered=reregistered,
+    )
+
+
 def _build_certkit_url(sha256: str | None, serial_number: str | None) -> str | None:
     """Build a CertKit certificate details URL.
 
@@ -397,10 +496,6 @@ def _finalize_alert(
     is complete.
     """
     resolved = _resolve_alert_targets(api_ids, api_id, all_domains, keyword_matches)
-    duo_targets = resolved.duo_targets
-    keyword_matches = resolved.keyword_matches
-    target_info = resolved.primary_target
-    fuzzy_attribution = resolved.fuzzy_attribution
     email_delivery = _deliver_alert_emails(
         domain,
         all_domains,
@@ -408,8 +503,6 @@ def _finalize_alert(
         api_ids,
         resolved,
     )
-    email_status_details = email_delivery.details
-    email_status_state = email_delivery.state
 
     duo_checks = check_duo_hostnames(api_ids)
     unknown_duo_ids = [aid for aid in api_ids if aid not in state.target_mapping]
@@ -433,7 +526,16 @@ def _finalize_alert(
         log(f"[!] Re-registration check failed for {domain}: {e}")
         reregistered = False
 
-    alert = AlertInfo(
+    _record_alert_attribution(
+        domain,
+        all_domains,
+        api_ids,
+        resolved,
+        serial_number,
+        sha256,
+        not_before,
+    )
+    alert = _build_alert_info(
         domain=domain,
         all_domains=all_domains,
         not_before=not_before,
@@ -445,54 +547,17 @@ def _finalize_alert(
         non_cdn_ips=non_cdn_ips,
         confirmed_attacker_ip_matches=confirmed_attacker_ip_matches,
         reg_date=reg_date,
-        email_status_details=email_status_details,
-        email_status_state=email_status_state,
-        target_info=target_info,
         api_ids=api_ids,
         certkit_url=certkit_url,
         sha256=sha256,
         serial_number=serial_number,
         issuer=issuer,
-        keyword_matches=keyword_matches,
+        resolved=resolved,
+        email_delivery=email_delivery,
         duo_checks=duo_checks,
-        fuzzy_attribution=fuzzy_attribution,
         unknown_duo_ids=unknown_duo_ids,
         reregistered=reregistered,
     )
-
-    resolved_targets = []
-    for _, ti in duo_targets:
-        target_email = (ti.get("email") or "").strip()
-        resolved_ids = ids_for_target(api_ids, target_email, state.target_mapping)
-        resolved_targets.append((ti, resolved_ids))
-    for match in keyword_matches:
-        resolved_targets.append((match.target_info, []))
-    if (
-        fuzzy_attribution is not None
-        and fuzzy_attribution.confidence == "high"
-        and fuzzy_attribution.method != CAMPAIGN_SUBDOMAIN_METHOD
-    ):
-        resolved_targets = [(fuzzy_attribution.target_info, api_ids)]
-
-    alert_key = (serial_number or "").strip() or (sha256 or "").strip() or f"{domain}:{not_before}"
-    if resolved_targets:
-        for resolved_target, resolved_ids in resolved_targets:
-            state.attribution_index.record_attributed_alert(
-                api_ids=resolved_ids,
-                all_domains=all_domains,
-                target_info=resolved_target,
-                alert_key=alert_key,
-                noise_dictionary=state.noise_dictionary,
-            )
-
-    state.attribution_index.record_snapshot_attribution(
-        api_ids=api_ids,
-        all_domains=all_domains,
-        target_mapping=state.target_mapping,
-        keyword_targets=state.keyword_targets,
-        noise_dictionary=state.noise_dictionary,
-    )
-
     _dispatch_alert(alert)
     state.increment_alerts_count()
 

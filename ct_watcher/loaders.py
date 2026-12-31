@@ -14,6 +14,7 @@ from .config import (
     KNOWN_DOMAINS_FILE,
     TARGETS_FILE,
     EMAIL_TEMPLATE_FILE,
+    DISCORD_EMAIL_TEMPLATE_FILE,
     ATTACKER_IPS_FILE,
     KNOWN_IPS_FILE,
     MAX_CERT_AGE_SECONDS,
@@ -249,6 +250,27 @@ def load_email_template(filepath: PathInput = EMAIL_TEMPLATE_FILE) -> str:
     except Exception as e:
         log(f"[!] Error loading email template: {e}, using default")
         return DEFAULT_EMAIL_TEMPLATE
+
+
+def load_discord_email_template(
+    filepath: PathInput = DISCORD_EMAIL_TEMPLATE_FILE,
+) -> Optional[str]:
+    """Load the optional Discord mailto template.
+
+    Returns None when the override is unavailable so callers use the standard
+    email template. A file that exists but is empty is treated as an intentional
+    empty template and returned as ``""`` instead of falling back.
+    """
+    if not os.path.exists(filepath):
+        log(f"[*] No Discord email template found at {filepath}, using standard template")
+        return None
+
+    try:
+        with open(filepath, "r") as f:
+            return f.read()
+    except Exception as e:
+        log(f"[!] Error loading Discord email template: {e}, using standard template")
+        return None
 
 
 def load_attacker_ips(filepath: PathInput = ATTACKER_IPS_FILE) -> Dict[str, Any]:

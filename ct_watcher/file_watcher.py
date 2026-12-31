@@ -9,6 +9,7 @@ from .config import (
     TARGETS_FILE,
     WATCHED_ORG_IDS_FILE,
     EMAIL_TEMPLATE_FILE,
+    DISCORD_EMAIL_TEMPLATE_FILE,
     NOISE_WORDS_FILE,
     EARLY_WARNING_PROFILES_FILE,
 )
@@ -20,6 +21,7 @@ from .loaders import (
     load_target_mapping,
     load_watched_org_ids,
     load_email_template,
+    load_discord_email_template,
     load_noise_words,
     load_early_warning_profiles,
 )
@@ -33,6 +35,12 @@ _WATCHED = (
     (TARGETS_FILE, None, load_target_mapping, True),
     (WATCHED_ORG_IDS_FILE, "watched_org_ids", load_watched_org_ids, False),
     (EMAIL_TEMPLATE_FILE, "email_template", load_email_template, False),
+    (
+        DISCORD_EMAIL_TEMPLATE_FILE,
+        "discord_email_template",
+        load_discord_email_template,
+        False,
+    ),
     (NOISE_WORDS_FILE, "noise_dictionary", load_noise_words, False),
     (EARLY_WARNING_PROFILES_FILE, "early_warning_profiles", load_early_warning_profiles, False),
 )
@@ -49,11 +57,15 @@ async def start_file_watcher() -> None:
         for filepath, attr, loader, is_dual in _WATCHED:
             try:
                 if not os.path.exists(filepath):
-                    if filepath == EARLY_WARNING_PROFILES_FILE and filepath in mtimes:
+                    if filepath in mtimes:
                         mtimes.pop(filepath)
-                        result = await asyncio.to_thread(loader)
-                        setattr(state, attr, result)
-                        log("[*] Early-warning profiles removed — feature disabled")
+                        if filepath == EARLY_WARNING_PROFILES_FILE:
+                            result = await asyncio.to_thread(loader)
+                            setattr(state, attr, result)
+                            log("[*] Early-warning profiles removed — feature disabled")
+                        elif filepath == DISCORD_EMAIL_TEMPLATE_FILE:
+                            setattr(state, attr, None)
+                            log("[*] Discord email template removed — using standard template")
                     continue
                 new_mtime = os.path.getmtime(filepath)
                 if filepath in mtimes and new_mtime <= mtimes[filepath]:

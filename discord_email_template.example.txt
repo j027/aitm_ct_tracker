@@ -1,0 +1,11 @@
+Hello,
+
+I'm reaching out about suspicious SSL certificates that appear to be targeting
+your organization.
+
+IOCs:
+{IOCS_LIST}
+
+Please let me know if you need additional information.
+
+Regards

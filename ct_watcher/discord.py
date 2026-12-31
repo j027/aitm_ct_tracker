@@ -82,9 +82,15 @@ def generate_mailto_link(
     # Build subject (fixed, not trimmed)
     subject = EMAIL_SUBJECT.replace("{TARGET_NAME}", org_name)
 
+    # Use the Discord-specific override when present; otherwise fall back to
+    # the current standard email template.
+    template = state.discord_email_template
+    if template is None:
+        template = state.email_template
+
     # Strip {IDENTIFIER} line and surrounding whitespace to make room for
     # more IOC domains before hitting the 1000-char mailto limit.
-    template = re.sub(r"\n*\{IDENTIFIER\}\s*", "", state.email_template)
+    template = re.sub(r"\n*\{IDENTIFIER\}\s*", "", template)
 
     iocs_placeholder = "{IOCS_LIST}"
     if iocs_placeholder in template:

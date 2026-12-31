@@ -41,6 +41,7 @@ print(json.dumps({
     "DATA_DIR": str(c.DATA_DIR),
     "TARGETS_FILE": str(c.TARGETS_FILE),
     "EMAIL_TEMPLATE_FILE": str(c.EMAIL_TEMPLATE_FILE),
+    "DISCORD_EMAIL_TEMPLATE_FILE": str(c.DISCORD_EMAIL_TEMPLATE_FILE),
     "KNOWN_IPS_FILE": str(c.KNOWN_IPS_FILE),
     "WATCHED_ORG_IDS_FILE": str(c.WATCHED_ORG_IDS_FILE),
     "KNOWN_DOMAINS_FILE": str(c.KNOWN_DOMAINS_FILE),
@@ -94,6 +95,7 @@ class TestPathOverrides:
         assert paths["DATA_DIR"] == "."
         assert paths["TARGETS_FILE"] == "targets.json"
         assert paths["EMAIL_TEMPLATE_FILE"] == "email_template.txt"
+        assert paths["DISCORD_EMAIL_TEMPLATE_FILE"] == "discord_email_template.txt"
         assert paths["KNOWN_IPS_FILE"] == "known_ips.txt"
         assert paths["WATCHED_ORG_IDS_FILE"] == "watched_org_ids.txt"
         assert paths["KNOWN_DOMAINS_FILE"] == "known_domains.txt"
@@ -115,6 +117,9 @@ class TestPathOverrides:
         assert paths["DATA_DIR"] == "."
         assert paths["TARGETS_FILE"] == str(config_dir / "targets.json")
         assert paths["EMAIL_TEMPLATE_FILE"] == str(config_dir / "email_template.txt")
+        assert paths["DISCORD_EMAIL_TEMPLATE_FILE"] == str(
+            config_dir / "discord_email_template.txt"
+        )
         assert paths["KNOWN_IPS_FILE"] == str(config_dir / "known_ips.txt")
         assert paths["WATCHED_ORG_IDS_FILE"] == str(config_dir / "watched_org_ids.txt")
         assert paths["KNOWN_DOMAINS_FILE"] == str(config_dir / "known_domains.txt")

@@ -2,7 +2,7 @@
 
 import threading
 from dataclasses import dataclass, field
-from typing import Dict, Set, Any, Tuple
+from typing import Dict, Set, Any, Optional, Tuple
 
 from .attribution import AttributionIndex
 from .models import EarlyWarningProfile, NoiseDictionary
@@ -23,6 +23,7 @@ class WatcherState:
     keyword_targets: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     attribution_index: AttributionIndex = field(default_factory=AttributionIndex)
     email_template: str = ""
+    discord_email_template: Optional[str] = None
     attacker_ips_data: Dict[str, Any] = field(
         default_factory=lambda: {"ips": {}, "last_updated": None}
     )

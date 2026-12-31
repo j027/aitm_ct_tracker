@@ -6,7 +6,8 @@ Monitors certificate transparency logs for AitM phishing infrastructure. Tracks 
 |------|---------|
 | `targets.json` | Targeted organizations (Duo ID or keyword → name + email). Must be manually populated. |
 | `.env.example` | Template for required environment variables. Copy to `.env` before running. |
-| `email_template.example.txt` | Example email template. Copy to `email_template.txt` to customize. |
+| `email_template.example.txt` | Example standard email template. Copy to `email_template.txt` to customize. |
+| `discord_email_template.example.txt` | Optional example template for Discord email links. Copy to `discord_email_template.txt` to customize. |
 | `known_domains.txt` | Known attacker domains, so new certs on these are flagged high-confidence. |
 | `expired_domains.txt` | Expired/unregistered attacker domains. Watcher silently skips these. Managed by `expiry_checker.py`. |
 | `known_ips.txt` | Known attacker IPs, so low-confidence matches resolving here are upgraded. |
@@ -134,7 +135,7 @@ current working directory. To keep them elsewhere, set:
 
 | Variable | Default | Controls |
 |----------|---------|----------|
-| `CT_CONFIG_DIR` | `.` | Read-only inputs: `targets.json`, `email_template.txt`, `known_ips.txt`, `watched_org_ids.txt`, `known_domains.txt`, `expired_domains.txt`, `early_warning_profiles.json` |
+| `CT_CONFIG_DIR` | `.` | Read-only inputs: `targets.json`, `email_template.txt`, optional `discord_email_template.txt`, `known_ips.txt`, `watched_org_ids.txt`, `known_domains.txt`, `expired_domains.txt`, `early_warning_profiles.json` |
 | `CT_DATA_DIR` | `.` | Runtime output: `alerts.csv`, `early_warnings.csv`, `attacker_ips.json`, `cdn_ranges_cache.json` |
 
 For example:
@@ -176,20 +177,33 @@ warnings through dedicated destinations with `DISCORD_WEBHOOK_EARLY` and
 `APPRISE_URLS_EARLY`. If neither is set, only the CSV is written. Set
 `POSSIBLE_ALERTS=false` to keep only known-IP LIKELY alerts.
 
-## Email Template
+## Email Templates
 
-The email template controls the body of both automated SMTP emails and the
-mailto links embedded in Discord alerts.
+`email_template.txt` controls the body of automated SMTP emails. It is also
+the fallback for the pre-filled mailto links embedded in Discord alerts.
 
-1. Copy the example and customize:
+1. Copy the standard example and customize:
    ```bash
    cp email_template.example.txt email_template.txt
    ```
 
-2. The `{IOCS_LIST}` placeholder is required — it gets replaced at runtime
-   with defanged domains (up to 50) and non-CDN IPs (up to 20).
+2. (Optional) To use a different body for Discord email links, copy the
+   Discord example:
+   ```bash
+   cp discord_email_template.example.txt discord_email_template.txt
+   ```
 
-3. (Optional) Set `AUTOMATED_EMAIL_DISCLAIMER` in your `.env` to append a
+   When this file is present, only the Discord mailto link uses it. If it is
+   missing, unreadable, or removed while the watcher is running, Discord links
+   fall back to `email_template.txt`. Changes to either file are hot-reloaded.
+
+3. The `{IOCS_LIST}` placeholder is required — it gets replaced at runtime
+   with defanged domains and non-CDN IPs. Discord links are trimmed to stay
+   within the mailto character limit, so keep the Discord template concise.
+   The `{IDENTIFIER}` block is replaced in automated emails and omitted from
+   Discord links.
+
+4. (Optional) Set `AUTOMATED_EMAIL_DISCLAIMER` in your `.env` to append a
    footer to every automated SMTP email. A default disclaimer is used if
    not set.
 

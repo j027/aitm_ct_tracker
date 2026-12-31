@@ -59,6 +59,20 @@ class TestBuildEmailBody:
         assert "Duo API hostname:" in body
         assert "https://api-deadbeef.duosecurity.com" in body
 
+    def test_ignores_discord_mailto_template(self):
+        with (
+            patch.object(state, "email_template", "Standard body\n{IOCS_LIST}"),
+            patch.object(state, "discord_email_template", "Discord-only body\n{IOCS_LIST}"),
+        ):
+            body = _build_email_body(
+                all_domains=["evil.example.com"],
+                non_cdn_ips=None,
+                api_ids=[],
+            )
+
+        assert "Standard body" in body
+        assert "Discord-only body" not in body
+
 
 class TestCampaignSubdomainEmail:
     def test_campaign_subdomain_email_includes_plain_language_disclaimer(self):

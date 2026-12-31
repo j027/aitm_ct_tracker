@@ -3,12 +3,17 @@ import json
 import sys
 import os
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from ct_watcher.loaders import load_recent_alerted_certificates, load_target_mapping
+from ct_watcher.loaders import (
+    load_discord_email_template,
+    load_recent_alerted_certificates,
+    load_target_mapping,
+)
 from ct_watcher.logger import _COLUMNS
 
 
@@ -16,6 +21,30 @@ def _write_targets(tmp_path, mapping):
     path = tmp_path / "targets.json"
     path.write_text(json.dumps(mapping))
     return str(path)
+
+
+class TestLoadDiscordEmailTemplate:
+    def test_reads_template_content(self, tmp_path):
+        path = tmp_path / "discord_email_template.txt"
+        path.write_text("Discord body\n{IOCS_LIST}")
+
+        assert load_discord_email_template(path) == "Discord body\n{IOCS_LIST}"
+
+    def test_preserves_empty_template(self, tmp_path):
+        path = tmp_path / "discord_email_template.txt"
+        path.write_text("")
+
+        assert load_discord_email_template(path) == ""
+
+    def test_missing_file_returns_none(self, tmp_path):
+        assert load_discord_email_template(tmp_path / "missing.txt") is None
+
+    def test_read_error_returns_none(self, tmp_path):
+        path = tmp_path / "discord_email_template.txt"
+        path.write_text("unreadable")
+
+        with patch("builtins.open", side_effect=OSError("permission denied")):
+            assert load_discord_email_template(path) is None
 
 
 class TestLoadTargetMappingExclusions:

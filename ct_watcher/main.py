@@ -18,6 +18,7 @@ from .loaders import (
     load_known_attacker_ips,
     load_target_mapping,
     load_email_template,
+    load_discord_email_template,
     load_attacker_ips,
     load_watched_org_ids,
     load_noise_words,
@@ -43,6 +44,7 @@ def main() -> None:
     state.known_attacker_ips = load_known_attacker_ips()
     state.target_mapping, state.keyword_targets = load_target_mapping()
     state.email_template = load_email_template()
+    state.discord_email_template = load_discord_email_template()
     state.attacker_ips_data = load_attacker_ips()
     state.watched_org_ids = load_watched_org_ids()
     state.noise_dictionary = load_noise_words()

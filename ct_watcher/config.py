@@ -123,6 +123,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 TARGETS_FILE = CONFIG_DIR / "targets.json"
 EMAIL_TEMPLATE_FILE = CONFIG_DIR / "email_template.txt"
+DISCORD_EMAIL_TEMPLATE_FILE = CONFIG_DIR / "discord_email_template.txt"
 KNOWN_IPS_FILE = CONFIG_DIR / "known_ips.txt"
 WATCHED_ORG_IDS_FILE = CONFIG_DIR / "watched_org_ids.txt"
 KNOWN_DOMAINS_FILE = CONFIG_DIR / "known_domains.txt"
